@@ -7,6 +7,13 @@ import android.os.Build
 import java.io.File
 
 class SoundscapeApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        if (!isPlaybackProcess(this)) {
+            AppTheme.applySaved(this)
+        }
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND && isPlaybackProcess(this)) {

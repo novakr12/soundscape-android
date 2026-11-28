@@ -969,6 +969,12 @@ class PlayerActivity : AppCompatActivity() {
             LauncherIcon.show(this, item.optString("accent").takeIf { item.has("accent") && !item.isNull("accent") })
             return
         }
+        if (item.optString("do") == "theme") {
+            val wanted = item.optString("theme").takeIf { item.has("theme") && !item.isNull("theme") }
+            AppTheme.apply(this, wanted)
+            matchBarsToTheme()
+            return
+        }
         if (item.optString("do") == "visualizer") {
             spectrumWanted = item.optBoolean("on")
             watchSpectrum()
