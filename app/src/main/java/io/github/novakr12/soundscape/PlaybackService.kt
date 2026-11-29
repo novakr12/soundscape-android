@@ -1103,7 +1103,7 @@ class PlaybackService : MediaLibraryService() {
         fun discordSource(): DiscordSource? {
             val snap = snapshot()
             val track = snap.track ?: return null
-            if (!snap.playing) return null
+            if (!snap.playing || snap.loading) return null
             return DiscordSource(
                 playing = DiscordPlaying(
                     song = DiscordSong(track.title, track.artist, track.album),
@@ -1137,6 +1137,7 @@ class PlaybackService : MediaLibraryService() {
             val going = player.playWhenReady &&
                 player.playbackState != Player.STATE_ENDED &&
                 player.playbackState != Player.STATE_IDLE
+            val loading = going && player.playbackState == Player.STATE_BUFFERING
             val repeat = when (player.repeatMode) {
                 Player.REPEAT_MODE_ALL -> "all"
                 Player.REPEAT_MODE_ONE -> "one"
@@ -1148,15 +1149,16 @@ class PlaybackService : MediaLibraryService() {
                 emptyList()
             }
             return RemoteSnapshot(
-                track,
-                going,
-                player.currentPosition / 1000.0,
-                length,
-                volume,
-                repeat,
-                upNext,
-                unshuffled != null,
-                sleep.snapshot(SystemClock.elapsedRealtime()),
+                track = track,
+                playing = going,
+                time = player.currentPosition / 1000.0,
+                duration = length,
+                volume = volume,
+                repeat = repeat,
+                upNext = upNext,
+                shuffle = unshuffled != null,
+                sleep = sleep.snapshot(SystemClock.elapsedRealtime()),
+                loading = loading,
             )
         }
 

@@ -119,10 +119,24 @@ class RemoteTest {
         assertEquals("android", report.getString("kind"))
         val state = report.getJSONObject("state")
         assertTrue(state.getBoolean("playing"))
+        assertFalse(state.getBoolean("loading"))
         assertEquals(30.5, state.getDouble("time"), 0.0)
         assertEquals("nav-1", state.getJSONObject("track").getString("songId"))
-        val idle = JSONObject(Remote.report("phone000001", "x", RemoteSnapshot(null, true, -2.0, null, 3.0))).getJSONObject("state")
+        val buffering = JSONObject(
+            Remote.report("phone000001", "x", RemoteSnapshot(song, true, 0.0, 200.0, 0.6, loading = true)),
+        ).getJSONObject("state")
+        assertTrue(buffering.getBoolean("playing"))
+        assertTrue(buffering.getBoolean("loading"))
+        val paused = JSONObject(
+            Remote.report("phone000001", "x", RemoteSnapshot(song, false, 0.0, 200.0, 0.6, loading = true)),
+        ).getJSONObject("state")
+        assertFalse(paused.getBoolean("playing"))
+        assertFalse(paused.getBoolean("loading"))
+        val idle = JSONObject(
+            Remote.report("phone000001", "x", RemoteSnapshot(null, true, -2.0, null, 3.0, loading = true)),
+        ).getJSONObject("state")
         assertFalse(idle.getBoolean("playing"))
+        assertFalse(idle.getBoolean("loading"))
         assertTrue(idle.isNull("track"))
         assertTrue(idle.isNull("duration"))
         assertEquals(1.0, idle.getDouble("volume"), 0.0)

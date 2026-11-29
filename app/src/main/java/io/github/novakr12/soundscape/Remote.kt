@@ -34,6 +34,7 @@ data class RemoteSnapshot(
     val upNext: List<BridgeTrack> = emptyList(),
     val shuffle: Boolean? = null,
     val sleep: SleepSnapshot? = null,
+    val loading: Boolean = false,
 )
 
 class EventReader {
@@ -138,6 +139,7 @@ object Remote {
     fun report(id: String, name: String, snapshot: RemoteSnapshot): String {
         val state = JSONObject()
             .put("playing", snapshot.track != null && snapshot.playing)
+            .put("loading", snapshot.track != null && snapshot.playing && snapshot.loading)
             .put("time", snapshot.time.takeIf { it.isFinite() && it > 0 } ?: 0.0)
             .put("duration", snapshot.duration?.takeIf { it.isFinite() && it > 0 } ?: JSONObject.NULL)
             .put("volume", snapshot.volume.coerceIn(0.0, 1.0))
