@@ -30,6 +30,8 @@ class Spectrum {
     private val samples = FloatArray(SIZE)
     private val real = FloatArray(SIZE)
     private val imaginary = FloatArray(SIZE)
+    private val cosTable = FloatArray(SIZE / 2) { cos(-2 * PI * it / SIZE).toFloat() }
+    private val sinTable = FloatArray(SIZE / 2) { sin(-2 * PI * it / SIZE).toFloat() }
     private val power = DoubleArray(BINS)
     private var filled = 0
     private var windows = 0
@@ -144,10 +146,10 @@ class Spectrum {
         var length = 2
         while (length <= SIZE) {
             val half = length / 2
+            val step = SIZE / length
             for (k in 0 until half) {
-                val angle = -2 * PI * k / length
-                val cosine = cos(angle).toFloat()
-                val sine = sin(angle).toFloat()
+                val cosine = cosTable[k * step]
+                val sine = sinTable[k * step]
                 for (even in k until SIZE step length) {
                     val odd = even + half
                     val re = real[odd] * cosine - imaginary[odd] * sine
@@ -163,10 +165,10 @@ class Spectrum {
     }
 
     companion object {
-        const val BINS = 128
+        const val BINS = 512
         private const val SIZE = BINS * 2
-        private const val EVERY_MS = 45
-        private const val MOST_AHEAD = 128
+        private const val EVERY_MS = 20
+        private const val MOST_AHEAD = 256
         private const val WAKE_US = 10_000L
 
         private const val MIN_DB = -65.0

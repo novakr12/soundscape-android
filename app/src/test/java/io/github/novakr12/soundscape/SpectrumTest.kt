@@ -48,13 +48,14 @@ class SpectrumTest {
         val formats =
             listOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_24BIT, C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT)
         for (encoding in formats) {
-            for (hz in listOf(375.0, 3000.0, 15_000.0)) {
+            for (hz in listOf(93.75, 375.0, 3000.0, 15_000.0)) {
                 val spectrum = listening(encoding)
                 spectrum.hear(tone(hz, encoding), 0)
                 spectrum.playedTo(1_000_000)
                 val bins = spectrum.latest!!.map { it.toInt() and 0xff }
+                assertEquals(Spectrum.BINS, bins.size)
                 val loudest = bins.indices.maxBy { bins[it] }
-                assertEquals("$hz Hz in $encoding", hz * 256 / rate, loudest.toDouble(), 1.0)
+                assertEquals("$hz Hz in $encoding", hz * (Spectrum.BINS * 2) / rate, loudest.toDouble(), 1.0)
                 assertTrue(bins[loudest] > 200)
                 assertTrue(bins.filterIndexed { at, _ -> abs(at - loudest) > 4 }.all { it < 20 })
             }
@@ -66,9 +67,9 @@ class SpectrumTest {
         val spectrum = listening(C.ENCODING_PCM_16BIT)
         val start = 1_000_000_000_000L
         spectrum.hear(tone(1000.0, C.ENCODING_PCM_16BIT), start)
-        spectrum.playedTo(start + 15_000)
+        spectrum.playedTo(start + 8_000)
         assertNull(spectrum.latest)
-        spectrum.playedTo(start + 30_000)
+        spectrum.playedTo(start + 15_000)
         assertTrue(spectrum.latest != null)
     }
 
