@@ -60,10 +60,10 @@ class SleepClock {
         }
     }
 
-    fun snapshot(nowMs: Long): SleepSnapshot? = when {
-        afterSong -> SleepSnapshot.AfterSong
-        deadlineMs != null -> SleepSnapshot.Remaining(((deadlineMs!! - nowMs).coerceAtLeast(0L)) / 1000.0)
-        else -> null
+    fun snapshot(nowMs: Long): SleepSnapshot? {
+        if (afterSong) return SleepSnapshot.AfterSong
+        val deadline = deadlineMs ?: return null
+        return SleepSnapshot.Remaining((deadline - nowMs).coerceAtLeast(0L) / 1000.0)
     }
 
     fun remainingMs(nowMs: Long): Long? = deadlineMs?.let { (it - nowMs).coerceAtLeast(0L) }

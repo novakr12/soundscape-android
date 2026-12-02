@@ -2,7 +2,6 @@ package io.github.novakr12.soundscape
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.DownloadManager
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -11,7 +10,6 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -20,7 +18,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
-import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -35,7 +32,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -95,6 +91,13 @@ class PlayerActivity : AppCompatActivity() {
     private var settingsShown: Pair<String, String>? = null
     private var downloadsShown: Pair<String, String>? = null
     private var deviceScript: ScriptHandler? = null
+    private val settingsActions = AppSettingsActions(
+        activity = this,
+        connect = { web.loadUrl(Bridge.connectAddress(server, "Android (${Build.MODEL})")) },
+        disconnect = ::disconnect,
+        startNotifications = ::startNotifications,
+        onWorker = ::onWorker,
+    )
 
     private val tick = object : Runnable {
         override fun run() {
@@ -165,7 +168,7 @@ class PlayerActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (!webDestroyed && ::web.isInitialized) {
-                    web.evaluateJavascript(Bridge.CLOSE_THEATER) { closed ->
+                    web.evaluateJavascript(Bridge.CLOSE_OVERLAY) { closed ->
                         if (isDestroyed) return@evaluateJavascript
                         if (closed == "true") return@evaluateJavascript
                         fallbackBack()
@@ -497,92 +500,12 @@ class PlayerActivity : AppCompatActivity() {
                 return@evaluateJavascript
             }
             var error: String? = null
-            for (command in ask.commands) error = obey(command) ?: error
-            val payload = SettingsPage.payload(settingsView(), error)
+            for (command in ask.commands) error = settingsActions.obey(command) ?: error
+            val payload = SettingsPage.payload(settingsActions.view(), error)
             if (error == null && settingsShown == ask.page to payload) return@evaluateJavascript
             settingsShown = ask.page to payload
             web.evaluateJavascript(SettingsPage.pushScript(payload), null)
         }
-    }
-
-    private fun settingsView(): AppSettingsView {
-        val settings = Settings(this)
-        return AppSettingsView(
-            version = BuildConfig.VERSION_NAME,
-            connected = settings.token != null,
-            user = settings.user,
-            backgroundPlayback = settings.backgroundPlayback,
-            notifications = settings.notifications,
-            notificationsAllowed = NoticeWorker.allowed(this),
-            downloadsWifiOnly = settings.downloadsWifiOnly,
-            downloads = Downloads.summary(this),
-            weeklyRecap = settings.weeklyRecap,
-            streakReminder = settings.streakReminder,
-            updateNotice = settings.updateNotice,
-            update = settings.updateAvailable?.takeIf { Extras.newer(BuildConfig.VERSION_NAME, it) },
-            discord = settings.discord,
-            discordAppId = settings.discordAppId,
-        )
-    }
-
-    private fun obey(command: SettingsCommand): String? {
-        val settings = Settings(this)
-        when (command) {
-            is SettingsCommand.Option -> when (command.name) {
-                SettingsPage.OPTION_BACKGROUND -> settings.backgroundPlayback = command.value
-                SettingsPage.OPTION_WIFI -> Downloads.setWifiOnly(this, command.value)
-                SettingsPage.OPTION_RECAP -> settings.weeklyRecap = command.value
-                SettingsPage.OPTION_STREAK -> settings.streakReminder = command.value
-                SettingsPage.OPTION_UPDATE -> {
-                    settings.updateNotice = command.value
-                    if (command.value) {
-                        settings.updateCheckedAt = 0
-                        val app = applicationContext
-                        onWorker { NoticeWorker.checkForUpdate(app, Settings(app)) }
-                    }
-                }
-                SettingsPage.OPTION_DISCORD -> {
-                    settings.discord = command.value
-                    AppBridgeProvider.refreshDiscord(this)
-                }
-                SettingsPage.OPTION_NOTIFICATIONS -> {
-                    settings.notifications = command.value
-                    if (!command.value) {
-                        NoticeWorker.stop(this)
-                    } else if (settings.token != null) {
-                        settings.askedForNotifications = false
-                        startNotifications()
-                    }
-                }
-            }
-            is SettingsCommand.DiscordApp -> {
-                val id = command.id.trim()
-                if (id.isNotEmpty() && !Discord.validAppId(id)) {
-                    return getString(R.string.discord_bad_app_id)
-                }
-                settings.discordAppId = id.ifEmpty { null }
-                AppBridgeProvider.refreshDiscord(this)
-            }
-            SettingsCommand.Connect -> web.loadUrl(Bridge.connectAddress(server, "Android (${Build.MODEL})"))
-            SettingsCommand.Disconnect -> disconnect()
-            SettingsCommand.ChangeServer -> startActivity(Intent(this, SetupActivity::class.java))
-            SettingsCommand.OpenDownloads -> startActivity(Intent(this, DownloadsActivity::class.java))
-            SettingsCommand.DownloadUpdate -> try {
-                startActivity(Intent(Intent.ACTION_VIEW, Extras.RELEASES.toUri()))
-            } catch (_: ActivityNotFoundException) {
-                return getString(R.string.no_browser)
-            }
-            SettingsCommand.NotificationSettings -> {
-                val open = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
-                try {
-                    startActivity(open)
-                } catch (_: ActivityNotFoundException) {
-                    return getString(R.string.no_notification_settings)
-                }
-            }
-        }
-        return null
     }
 
     private fun disconnect() {
@@ -903,24 +826,7 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
         web.setDownloadListener { address, agent, disposition, kind, _ ->
-            val uri = runCatching { address.toUri() }.getOrNull() ?: return@setDownloadListener
-            val scheme = uri.scheme?.lowercase()
-            if (scheme != "http" && scheme != "https") return@setDownloadListener
-            val name = URLUtil.guessFileName(address, disposition, kind)
-            val request = DownloadManager.Request(uri)
-                .setMimeType(kind)
-                .setTitle(name)
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-            CookieManager.getInstance().getCookie(address)?.takeIf { it.isNotEmpty() }?.let {
-                request.addRequestHeader("Cookie", it)
-            }
-            if (!agent.isNullOrBlank()) request.addRequestHeader("User-Agent", agent)
-            val queued = runCatching {
-                getSystemService(DownloadManager::class.java).enqueue(request)
-                true
-            }.getOrDefault(false)
-            if (queued) Toast.makeText(this, getString(R.string.downloading, name), Toast.LENGTH_SHORT).show()
+            WebDownloads.enqueue(this, address, agent, disposition, kind)
         }
     }
 

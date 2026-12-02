@@ -59,7 +59,7 @@ object Car {
     fun isCoverPath(path: String?) = path != null && COVER.matches(path)
 
     fun coverUri(authority: String, cover: String?): String? =
-        if (isCoverPath(cover)) "content://$authority/cover?path=${encodeQueryPart(cover!!)}" else null
+        cover?.takeIf(::isCoverPath)?.let { "content://$authority/cover?path=${encodeQueryPart(it)}" }
 
     fun page(json: String?): CarPage? {
         val root = runCatching { JSONObject(json ?: return null) }.getOrNull() ?: return null
