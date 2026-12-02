@@ -4,7 +4,6 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
-import android.content.ComponentName
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
@@ -29,58 +28,23 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updatePadding
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.session.MediaController
-import androidx.media3.session.SessionCommand
-import androidx.media3.session.SessionError
-import androidx.media3.session.SessionResult
-import androidx.media3.session.SessionToken
-import androidx.webkit.ScriptHandler
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
-import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.SettableFuture
-import org.json.JSONObject
-import java.net.URI
 import java.util.concurrent.RejectedExecutionException
 
-@OptIn(UnstableApi::class)
 class PlayerActivity : AppCompatActivity() {
-    private data class PendingTakeOver(
-        val state: PageState,
-        val server: String,
-        val token: String,
-        val readAt: Long,
-    )
-
     private lateinit var web: WebView
     private lateinit var trouble: View
     private lateinit var server: String
-    private var pageNative = false
-    private var listening: String? = null
-    private val waitingForService = mutableListOf<String>()
-    private val waitingSaveQueue = mutableListOf<Pair<String, String>>()
+    private lateinit var serviceClient: PlaybackServiceClient
+    private lateinit var pageBridge: PageBridge
     private var picking: ValueCallback<Array<Uri>>? = null
     private val main = Handler(Looper.getMainLooper())
-    private var controller: ListenableFuture<MediaController>? = null
-    private var connectedController: MediaController? = null
-    private var pendingTellPage = false
-    private var pendingTakeOver: PendingTakeOver? = null
-    private var nativePlaying = false
-    private var nativeForPage = false
-    private var handingBack = false
-    private var askingHandBack = false
     private var visible = false
-    private var spectrumWanted = false
     private var resumed = false
     private var webPaused = false
     private var webDestroyed = false
@@ -88,9 +52,6 @@ class PlayerActivity : AppCompatActivity() {
     private var pagePlaying = false
     private var currentPageUrl: String? = null
     private var immersiveFullscreen = false
-    private var settingsShown: Pair<String, String>? = null
-    private var downloadsShown: Pair<String, String>? = null
-    private var deviceScript: ScriptHandler? = null
     private val settingsActions = AppSettingsActions(
         activity = this,
         connect = { web.loadUrl(Bridge.connectAddress(server, "Android (${Build.MODEL})")) },
@@ -103,15 +64,26 @@ class PlayerActivity : AppCompatActivity() {
         override fun run() {
             if (isDestroyed) return
             followPage()
-            if (visible || (!pageNative && pagePlaying)) {
+            if (visible || (!pageBridge.pageNative && pagePlaying)) {
                 main.postDelayed(this, PAGE_TICK_MS)
-            } else if (!pageNative && !nativePlaying && canPlayInBackground()) {
+            } else if (!pageBridge.pageNative && !serviceClient.nativePlaying && canPlayInBackground()) {
                 main.postDelayed(this, BACKGROUND_TICK_MS)
             }
         }
     }
 
     private fun canPlayInBackground() = Settings(this).let { it.backgroundPlayback && it.token != null }
+
+    private fun isWebReady() = !isDestroyed && !webDestroyed && ::web.isInitialized
+
+    private fun evalJs(script: String, callback: ((String?) -> Unit)? = null) {
+        if (!isWebReady()) return
+        if (callback == null) {
+            web.evaluateJavascript(script, null)
+        } else {
+            web.evaluateJavascript(script) { callback(it) }
+        }
+    }
 
     private fun onWorker(work: () -> Unit) {
         try {
@@ -136,6 +108,40 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
         server = saved
+        serviceClient = PlaybackServiceClient(
+            context = this,
+            main = main,
+            host = object : PlaybackServiceClient.Host {
+                override fun isAlive() = !isDestroyed
+                override fun isVisible() = visible
+                override fun isResumed() = resumed
+                override fun isPageNative() = pageBridge.pageNative
+                override fun isWebReady() = this@PlayerActivity.isWebReady()
+                override fun currentServer() = server
+                override fun evalJs(script: String, callback: ((String?) -> Unit)?) =
+                    this@PlayerActivity.evalJs(script, callback)
+                override fun onFollowSoon() = followSoon()
+                override fun onNativePlaying() {
+                    pagePlaying = false
+                }
+                override fun onPauseWebIfIdle() = pauseWebIfIdle()
+                override fun onWaiveRendererIfIdle() = waiveRendererIfIdle()
+            },
+        )
+        pageBridge = PageBridge(
+            activity = this,
+            settingsActions = settingsActions,
+            host = object : PageBridge.Host {
+                override fun isWebReady() = this@PlayerActivity.isWebReady()
+                override fun onRequestTellPage() = serviceClient.requestTellPage()
+                override fun onSpectrumWanted(wanted: Boolean) = serviceClient.setSpectrumWanted(wanted)
+                override fun onSetFullscreen(on: Boolean?) = setFullscreen(on)
+                override fun onSaveQueue(requestId: String, name: String) =
+                    serviceClient.queueSaveQueueOrSend(requestId, name)
+                override fun onObeyPage(text: String) = serviceClient.queueObeyPageOrSend(text)
+                override fun onThemeChanged() = matchBarsToTheme()
+            },
+        )
         setContentView(R.layout.activity_main)
         web = findViewById(R.id.web)
         trouble = findViewById(R.id.trouble)
@@ -220,8 +226,8 @@ class PlayerActivity : AppCompatActivity() {
         if (!webDestroyed && ::web.isInitialized) {
             web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         }
-        if (pageNative) requestTellPage()
-        watchSpectrum()
+        if (pageBridge.pageNative) serviceClient.requestTellPage()
+        serviceClient.watchSpectrum()
         main.removeCallbacks(tick)
         main.post(tick)
     }
@@ -239,27 +245,17 @@ class PlayerActivity : AppCompatActivity() {
         val now = Settings(this).server
         if (now != null && now != server) {
             server = now
-            waitingForService.clear()
-            waitingSaveQueue.clear()
-            pendingTellPage = false
-            pendingTakeOver = null
-            nativePlaying = false
-            nativeForPage = false
-            handingBack = false
-            askingHandBack = false
-            settingsShown = null
-            downloadsShown = null
+            serviceClient.resetState()
+            pageBridge.resetShown()
             if (immersiveFullscreen) setFullscreen(false)
-            spectrumWanted = false
-            watchSpectrum()
             AppBridgeProvider.stopNative(this)
             AppBridgeProvider.clearSavedQueue(this)
             AppBridgeProvider.clearLibrary(this)
-            nameThisDevice()
-            listenToPage()
+            pageBridge.nameThisDevice(web, server)
+            pageBridge.listenToPage(web, server)
             web.clearHistory()
             web.loadUrl(server)
-        } else if (listenToPage()) {
+        } else if (pageBridge.listenToPage(web, server)) {
             web.reload()
         }
     }
@@ -272,15 +268,15 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onStop() {
         visible = false
-        watchSpectrum()
-        handOverToPhone()
+        serviceClient.watchSpectrum()
+        serviceClient.handOverToPhone()
         waiveRendererIfIdle()
         super.onStop()
     }
 
     private fun pauseWebIfIdle() {
         if (webPaused || isDestroyed || webDestroyed || !::web.isInitialized) return
-        if (pageNative || !pagePlaying) {
+        if (pageBridge.pageNative || !pagePlaying) {
             webPaused = true
             web.onPause()
             web.pauseTimers()
@@ -296,51 +292,32 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun waiveRendererIfIdle() {
         if (isDestroyed || webDestroyed || !::web.isInitialized) return
-        if (pageNative || !pagePlaying) {
+        if (pageBridge.pageNative || !pagePlaying) {
             web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
         }
     }
 
     private fun followPage() {
-        if (isDestroyed || webDestroyed || !::web.isInitialized) return
+        if (!isWebReady()) return
         if (visible) {
-            followSettingsPage()
-            followDownloads()
+            pageBridge.followVisible(web, server, currentPageUrl)
         }
-        if (pageNative) return
-        if (visible) {
-            web.evaluateJavascript(Bridge.NATIVE_PAGE) {
-                if (!isDestroyed && it == "true") pageNative = true
-            }
-        }
-        if (connectedController == null) {
-            val status = AppBridgeProvider.playbackStatus(this)
-            if (status.running) {
-                nativePlaying = status.playingNatively
-                nativeForPage = status.playingForPage
-                if (nativePlaying) connectToService()
-            } else {
-                nativePlaying = false
-                nativeForPage = false
-            }
-        }
-        if (nativePlaying) {
+        if (pageBridge.pageNative) return
+        if (serviceClient.syncStatusIfDetached()) {
             pagePlaying = false
-            if (visible && nativeForPage) handBackToPage()
+            serviceClient.maybeHandBackIfActive()
             return
         }
         val asked = SystemClock.elapsedRealtime()
         web.evaluateJavascript(Bridge.READ) { result ->
-            if (isDestroyed || webDestroyed) return@evaluateJavascript
+            if (!isWebReady()) return@evaluateJavascript
             val state = Bridge.parse(result)
             val wasPlaying = pagePlaying
             pagePlaying = state?.playing == true
-            connectedController?.takeIf { it.isConnected }?.let { active ->
-                sendShowPage(active, state)
-            }
-            if (pagePlaying) connectToService()
+            serviceClient.sendShowPage(state)
+            if (pagePlaying) serviceClient.connect()
             if (pagePlaying && state != null && state.remote == null && !visible && canPlayInBackground()) {
-                Settings(this).token?.let { token -> sendTakeOver(state, server, token, asked) }
+                Settings(this).token?.let { token -> serviceClient.sendTakeOver(state, server, token, asked) }
             }
             if (pagePlaying && !wasPlaying && !visible) {
                 main.removeCallbacks(tick)
@@ -355,159 +332,6 @@ class PlayerActivity : AppCompatActivity() {
         main.postDelayed(tick, FOLLOW_SOON_MS)
     }
 
-    private fun requestTellPage() {
-        val active = connectedController?.takeIf { it.isConnected }
-        if (active != null) {
-            sendCommand(active, PlaybackBridge.CMD_TELL_PAGE)
-        } else {
-            pendingTellPage = true
-            connectToService()
-        }
-    }
-
-    private fun sendShowPage(target: MediaController, state: PageState?) {
-        sendCommand(
-            target,
-            PlaybackBridge.CMD_SHOW_PAGE,
-            Bundle().apply {
-                putString(PlaybackBridge.KEY_SERVER, server)
-                state?.let { putString(PlaybackBridge.KEY_STATE_JSON, PlaybackCodecs.encodePageState(it)) }
-            },
-        )
-    }
-
-    private fun sendTakeOver(state: PageState, server: String, token: String, readAt: Long) {
-        val active = connectedController?.takeIf { it.isConnected }
-        if (active == null) {
-            pendingTakeOver = PendingTakeOver(state, server, token, readAt)
-            connectToService()
-            return
-        }
-        pendingTakeOver = null
-        sendCommand(
-            active,
-            PlaybackBridge.CMD_TAKE_OVER,
-            Bundle().apply {
-                putString(PlaybackBridge.KEY_STATE_JSON, PlaybackCodecs.encodePageState(state))
-                putString(PlaybackBridge.KEY_SERVER, server)
-                putString(PlaybackBridge.KEY_TOKEN, token)
-                putLong(PlaybackBridge.KEY_READ_AT, readAt)
-            },
-        )
-    }
-
-    private fun handBackToPage() {
-        val active = connectedController?.takeIf { it.isConnected } ?: return
-        if (handingBack || askingHandBack || isDestroyed || webDestroyed || !::web.isInitialized) return
-        askingHandBack = true
-        val future = active.sendCustomCommand(PlaybackBridge.CMD_HAND_BACK_STATE, Bundle.EMPTY)
-        future.addListener({
-            askingHandBack = false
-            if (isDestroyed || webDestroyed || !::web.isInitialized) return@addListener
-            val backJson = runCatching { future.get().extras.getString(PlaybackBridge.KEY_HAND_BACK_JSON) }.getOrNull()
-            val back = PlaybackCodecs.decodeHandBack(backJson) ?: return@addListener
-            web.evaluateJavascript(Bridge.handBack(back)) { result ->
-                if (isDestroyed || webDestroyed || result != "true") return@evaluateJavascript
-                if (back.at == null) {
-                    sendCommand(active, PlaybackBridge.CMD_HAND_BACK_FINISH)
-                    return@evaluateJavascript
-                }
-                handingBack = true
-                sendCommand(active, PlaybackBridge.CMD_HAND_BACK_START)
-                watchHandBack(SystemClock.elapsedRealtime())
-            }
-        }, ContextCompat.getMainExecutor(this))
-    }
-
-    private fun watchHandBack(started: Long) {
-        main.postDelayed({
-            if (isDestroyed || webDestroyed || !::web.isInitialized || !handingBack) return@postDelayed
-            val active = connectedController?.takeIf { it.isConnected }
-            if (active == null) {
-                handingBack = false
-                return@postDelayed
-            }
-            if (!visible) {
-                web.evaluateJavascript(Bridge.command("pause"), null)
-                handingBack = false
-                sendCommand(active, PlaybackBridge.CMD_HAND_BACK_ABANDON)
-                return@postDelayed
-            }
-            web.evaluateJavascript(Bridge.READ) { result ->
-                if (isDestroyed || webDestroyed || !handingBack) return@evaluateJavascript
-                val waited = SystemClock.elapsedRealtime() - started
-                if (Bridge.handBackDone(Bridge.parse(result)) || waited > HAND_BACK_WITHIN_MS) {
-                    handingBack = false
-                    sendCommand(active, PlaybackBridge.CMD_HAND_BACK_FINISH)
-                } else {
-                    watchHandBack(started)
-                }
-            }
-        }, HAND_BACK_STEP_MS)
-    }
-
-    private fun handOverToPhone() {
-        if (pageNative || isDestroyed || webDestroyed || !::web.isInitialized) return
-        if (!Settings(this).backgroundPlayback) return
-        val token = Settings(this).token ?: return
-        if (nativePlaying) return
-        if (connectedController == null && !AppBridgeProvider.playbackStatus(this).running) return
-        val asked = SystemClock.elapsedRealtime()
-        web.evaluateJavascript(Bridge.READ) { result ->
-            if (isDestroyed || webDestroyed) return@evaluateJavascript
-            val state = Bridge.parse(result) ?: return@evaluateJavascript
-            if (state.playing && state.remote == null && !visible) {
-                sendTakeOver(state, server, token, asked)
-            }
-        }
-    }
-
-    private fun followDownloads() {
-        if (isDestroyed || webDestroyed || !::web.isInitialized) return
-        web.evaluateJavascript(DownloadData.read()) { result ->
-            if (isDestroyed || webDestroyed || !::web.isInitialized) return@evaluateJavascript
-            val ask = DownloadData.parse(result) ?: return@evaluateJavascript
-            for (request in ask.requests) {
-                when (request.kind) {
-                    "download" -> if (Settings(this).token == null) {
-                        Toast.makeText(this, R.string.downloads_connect_first, Toast.LENGTH_LONG).show()
-                    } else {
-                        Downloads.add(this, server, request.tracks)
-                    }
-                    "remove" -> Downloads.remove(this, request.trackIds)
-                }
-            }
-            val push = DownloadData.push(BuildConfig.VERSION_NAME, Downloads.states(this))
-            if (ask.requests.isEmpty() && downloadsShown == ask.page to push) return@evaluateJavascript
-            downloadsShown = ask.page to push
-            web.evaluateJavascript(push, null)
-        }
-    }
-
-    private fun followSettingsPage() {
-        if (isDestroyed || webDestroyed || !::web.isInitialized) return
-        val path = (currentPageUrl ?: web.url)?.let { runCatching { URI(it).rawPath }.getOrNull() }
-        val expected = "${Server.basePath(server)}/settings"
-        if (path != expected) {
-            settingsShown = null
-            return
-        }
-        web.evaluateJavascript(SettingsPage.read(server)) { result ->
-            if (isDestroyed || webDestroyed || !::web.isInitialized) return@evaluateJavascript
-            val ask = SettingsPage.parse(result)
-            if (ask == null) {
-                settingsShown = null
-                return@evaluateJavascript
-            }
-            var error: String? = null
-            for (command in ask.commands) error = settingsActions.obey(command) ?: error
-            val payload = SettingsPage.payload(settingsActions.view(), error)
-            if (error == null && settingsShown == ask.page to payload) return@evaluateJavascript
-            settingsShown = ask.page to payload
-            web.evaluateJavascript(SettingsPage.pushScript(payload), null)
-        }
-    }
-
     private fun disconnect() {
         val settings = Settings(this)
         val token = settings.token ?: return
@@ -518,24 +342,15 @@ class PlayerActivity : AppCompatActivity() {
         NoticeWorker.stop(this)
         settings.forgetConnection()
         settings.askedToConnect = true
-        waitingForService.clear()
-        waitingSaveQueue.clear()
-        pendingTellPage = false
-        pendingTakeOver = null
-        nativePlaying = false
-        nativeForPage = false
-        handingBack = false
-        askingHandBack = false
+        serviceClient.resetState()
         if (immersiveFullscreen) setFullscreen(false)
-        spectrumWanted = false
-        watchSpectrum()
         AppBridgeProvider.stopNative(this)
         AppBridgeProvider.clearSavedQueue(this)
         AppBridgeProvider.clearLibrary(this)
         AppBridgeProvider.refreshDiscord(this)
         if (!webDestroyed && ::web.isInitialized) {
-            nameThisDevice()
-            listenToPage()
+            pageBridge.nameThisDevice(web, server)
+            pageBridge.listenToPage(web, server)
         }
     }
 
@@ -549,84 +364,6 @@ class PlayerActivity : AppCompatActivity() {
             settings.askedForNotifications = true
             askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-    }
-
-    private fun connectToService() {
-        if (controller != null || isDestroyed) return
-        val hints = Bundle().apply { putBoolean(PlaybackBridge.HINT_PAGE_CLIENT, true) }
-        val future = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java)))
-            .setConnectionHints(hints)
-            .setListener(object : MediaController.Listener {
-                override fun onCustomCommand(
-                    controller: MediaController,
-                    command: SessionCommand,
-                    args: Bundle,
-                ): ListenableFuture<SessionResult> = handleServiceEvent(command, args)
-
-                override fun onDisconnected(c: MediaController) {
-                    if (connectedController === c) connectedController = null
-                    controller = null
-                    nativePlaying = false
-                    nativeForPage = false
-                    handingBack = false
-                    askingHandBack = false
-                }
-            })
-            .buildAsync()
-        controller = future
-        future.addListener({
-            if (isDestroyed) return@addListener
-            val built = runCatching { future.get() }.getOrNull()
-            if (built == null || !built.isConnected) {
-                if (controller === future) controller = null
-                connectedController = null
-                return@addListener
-            }
-            connectedController = built
-            flushWaitingCommands(built)
-            watchSpectrum()
-            pendingTakeOver?.let { queued ->
-                pendingTakeOver = null
-                if (!visible && !pageNative && !nativePlaying) {
-                    sendTakeOver(queued.state, queued.server, queued.token, queued.readAt)
-                }
-            }
-            if (pendingTellPage) {
-                pendingTellPage = false
-                sendCommand(built, PlaybackBridge.CMD_TELL_PAGE)
-            }
-            followSoon()
-        }, ContextCompat.getMainExecutor(this))
-    }
-
-    private fun flushWaitingCommands(target: MediaController) {
-        if (waitingForService.isNotEmpty()) {
-            val waiting = waitingForService.toList()
-            waitingForService.clear()
-            waiting.forEach { json ->
-                sendCommand(
-                    target,
-                    PlaybackBridge.CMD_OBEY_PAGE,
-                    Bundle().apply { putString(PlaybackBridge.KEY_COMMAND_JSON, json) },
-                )
-            }
-        }
-        if (waitingSaveQueue.isNotEmpty()) {
-            val saves = waitingSaveQueue.toList()
-            waitingSaveQueue.clear()
-            saves.forEach { (requestId, name) -> sendSaveQueue(target, requestId, name) }
-        }
-    }
-
-    private fun sendSaveQueue(target: MediaController, requestId: String, name: String) {
-        sendCommand(
-            target,
-            PlaybackBridge.CMD_SAVE_QUEUE,
-            Bundle().apply {
-                putString(PlaybackBridge.KEY_REQUEST_ID, requestId)
-                putString(PlaybackBridge.KEY_NAME, name)
-            },
-        )
     }
 
     private fun fallbackBack() {
@@ -664,79 +401,6 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun sendCommand(target: MediaController, command: SessionCommand, args: Bundle = Bundle.EMPTY) {
-        target.sendCustomCommand(command, args)
-    }
-
-    private fun watchSpectrum() {
-        val active = connectedController?.takeIf { it.isConnected } ?: return
-        sendCommand(
-            active,
-            PlaybackBridge.CMD_WATCH_SPECTRUM,
-            Bundle().apply { putBoolean(PlaybackBridge.KEY_ON, visible && spectrumWanted) },
-        )
-    }
-
-    private fun handleServiceEvent(command: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
-        return when (command.customAction) {
-            PlaybackBridge.ACTION_RUN_IN_PAGE -> {
-                val script = args.getString(PlaybackBridge.KEY_SCRIPT)
-                if (!script.isNullOrEmpty() && !isDestroyed && !webDestroyed && ::web.isInitialized) {
-                    web.evaluateJavascript(script, null)
-                    followSoon()
-                }
-                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-            }
-            PlaybackBridge.ACTION_REPORT_TO_PAGE -> {
-                val json = args.getString(PlaybackBridge.KEY_REPORT_JSON)
-                if (!json.isNullOrEmpty() && !isDestroyed && !webDestroyed && ::web.isInitialized && visible) {
-                    web.evaluateJavascript(Bridge.nativeReport(json), null)
-                }
-                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-            }
-            PlaybackBridge.ACTION_SPECTRUM -> {
-                val bins = args.getByteArray(PlaybackBridge.KEY_BINS)
-                if (bins != null && visible && !isDestroyed && !webDestroyed && ::web.isInitialized) {
-                    web.evaluateJavascript(Bridge.spectrum(bins), null)
-                }
-                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-            }
-            PlaybackBridge.ACTION_READ_PAGE -> {
-                val future = SettableFuture.create<SessionResult>()
-                if (isDestroyed || webDestroyed || !::web.isInitialized) {
-                    future.set(SessionResult(SessionResult.RESULT_SUCCESS, Bundle()))
-                } else {
-                    web.evaluateJavascript(Bridge.READ) { raw ->
-                        future.set(
-                            SessionResult(
-                                SessionResult.RESULT_SUCCESS,
-                                Bundle().apply { putString(PlaybackBridge.KEY_STATE_JSON, raw) },
-                            ),
-                        )
-                    }
-                }
-                future
-            }
-            PlaybackBridge.ACTION_NATIVE_STATE -> {
-                nativePlaying = args.getBoolean(PlaybackBridge.KEY_PLAYING_NATIVELY, false)
-                nativeForPage = args.getBoolean(PlaybackBridge.KEY_PLAYING_FOR_PAGE, false)
-                if (nativePlaying) {
-                    pagePlaying = false
-                    if ((!resumed || !visible) && !isDestroyed && !webDestroyed && ::web.isInitialized) {
-                        web.evaluateJavascript("void 0") {
-                            if (nativePlaying && !isDestroyed && !webDestroyed) {
-                                if (!resumed) pauseWebIfIdle()
-                                if (!visible) waiveRendererIfIdle()
-                            }
-                        }
-                    }
-                }
-                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-            }
-            else -> Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
-        }
-    }
-
     @SuppressLint("SetJavaScriptEnabled")
     private fun setUpWeb() {
         CookieManager.getInstance().setAcceptCookie(true)
@@ -748,8 +412,8 @@ class PlayerActivity : AppCompatActivity() {
             setSupportMultipleWindows(false)
             userAgentString = "$userAgentString ${Net.userAgent}"
         }
-        nameThisDevice()
-        listenToPage()
+        pageBridge.nameThisDevice(web, server)
+        pageBridge.listenToPage(web, server)
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val address = request.url.toString()
@@ -762,8 +426,8 @@ class PlayerActivity : AppCompatActivity() {
                             lastNotification = null
                         }
                         if (settings.notifications) startNotifications()
-                        nameThisDevice()
-                        listenToPage()
+                        pageBridge.nameThisDevice(web, server)
+                        pageBridge.listenToPage(web, server)
                         Toast.makeText(this@PlayerActivity, R.string.connected, Toast.LENGTH_SHORT).show()
                         view.loadUrl(server)
                         return true
@@ -843,113 +507,11 @@ class PlayerActivity : AppCompatActivity() {
         matchBarsToTheme()
     }
 
-    private fun listenToPage(): Boolean {
-        if (webDestroyed || !::web.isInitialized) return false
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return false
-        val wanted = if (Settings(this).token != null) Bridge.originRule(server) else null
-        if (wanted == listening) return false
-        if (listening != null) WebViewCompat.removeWebMessageListener(web, NATIVE_CHANNEL)
-        if (wanted != null) {
-            WebViewCompat.addWebMessageListener(web, NATIVE_CHANNEL, setOf(wanted)) { _, message, _, isMainFrame, _ ->
-                if (isMainFrame) fromPage(message.data)
-            }
-        }
-        listening = wanted
-        pageNative = false
-        return true
-    }
-
-    private fun fromPage(text: String?) {
-        if (isDestroyed || text == null) return
-        val item = runCatching { JSONObject(text) }.getOrNull() ?: return
-        pageNative = true
-        if (item.optString("do") == "hello") {
-            requestTellPage()
-            return
-        }
-        if (item.optString("do") == "autoplay") {
-            Settings(this).autoplay = item.optBoolean("on")
-            return
-        }
-        if (item.optString("do") == "icon") {
-            LauncherIcon.show(this, item.optString("accent").takeIf { item.has("accent") && !item.isNull("accent") })
-            return
-        }
-        if (item.optString("do") == "theme") {
-            val wanted = item.optString("theme").takeIf { item.has("theme") && !item.isNull("theme") }
-            AppTheme.apply(this, wanted)
-            matchBarsToTheme()
-            return
-        }
-        if (item.optString("do") == "visualizer") {
-            spectrumWanted = item.optBoolean("on")
-            watchSpectrum()
-            return
-        }
-        if (item.optString("do") == "equalizer") {
-            val state = Equalizer.decodeObject(item) ?: return
-            Settings(this).equalizer = state
-            AppBridgeProvider.applyEqualizer(this)
-            return
-        }
-        if (item.optString("do") == "fullscreen") {
-            val on = if (item.has("on") && !item.isNull("on") && item.opt("on") is Boolean) {
-                item.optBoolean("on")
-            } else {
-                null
-            }
-            setFullscreen(on)
-            return
-        }
-        if (item.optString("do") == "savequeue") {
-            val requestId = item.optString("id").takeIf { it.isNotEmpty() } ?: return
-            val name = item.optString("name")
-            val active = connectedController?.takeIf { it.isConnected }
-            if (active != null) {
-                sendSaveQueue(active, requestId, name)
-            } else {
-                waitingSaveQueue.add(requestId to name)
-                connectToService()
-            }
-            return
-        }
-        Remote.command(item) ?: return
-        val active = connectedController?.takeIf { it.isConnected }
-        if (active != null) {
-            sendCommand(
-                active,
-                PlaybackBridge.CMD_OBEY_PAGE,
-                Bundle().apply { putString(PlaybackBridge.KEY_COMMAND_JSON, text) },
-            )
-            return
-        }
-        waitingForService.add(text)
-        connectToService()
-    }
-
-    private fun nameThisDevice() {
-        deviceScript?.remove()
-        deviceScript = null
-        if (webDestroyed || !::web.isInitialized) return
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        val origin = Server.origin(server) ?: return
-        val settings = Settings(this)
-        val script = Remote.pageScript(
-            settings.deviceId,
-            Remote.deviceName(Build.MODEL),
-            nativeReady = settings.token != null,
-        )
-        deviceScript = WebViewCompat.addDocumentStartJavaScript(web, script, setOf(origin))
-    }
-
     private fun tearDownWeb() {
         if (webDestroyed || !::web.isInitialized) return
         webDestroyed = true
-        deviceScript?.remove()
-        deviceScript = null
-        if (listening != null && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            runCatching { WebViewCompat.removeWebMessageListener(web, NATIVE_CHANNEL) }
-            listening = null
+        if (::pageBridge.isInitialized) {
+            pageBridge.detach(web)
         }
         web.webChromeClient = null
         web.webViewClient = object : WebViewClient() {
@@ -969,15 +531,14 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
-        waitingForService.clear()
-        waitingSaveQueue.clear()
-        pendingTakeOver = null
-        if (!nativePlaying && ::server.isInitialized) {
+        if (::serviceClient.isInitialized) {
+            if (!serviceClient.nativePlaying && ::server.isInitialized) {
+                AppBridgeProvider.clearPageIfIdle(this, server)
+            }
+            serviceClient.release()
+        } else if (::server.isInitialized) {
             AppBridgeProvider.clearPageIfIdle(this, server)
         }
-        connectedController = null
-        controller?.let { MediaController.releaseFuture(it) }
-        controller = null
         tearDownWeb()
         super.onDestroy()
     }
@@ -986,9 +547,6 @@ class PlayerActivity : AppCompatActivity() {
         const val ACTION_OPEN = "io.github.novakr12.soundscape.OPEN"
         const val EXTRA_PAGE = "page"
         private const val PAGE_TICK_MS = 1000L
-        private const val HAND_BACK_STEP_MS = 50L
-        private const val NATIVE_CHANNEL = "soundscapeNative"
-        private const val HAND_BACK_WITHIN_MS = 7000L
         private const val FOLLOW_SOON_MS = 500L
         private const val BACKGROUND_TICK_MS = 5000L
     }

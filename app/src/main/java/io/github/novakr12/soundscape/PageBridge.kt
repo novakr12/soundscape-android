@@ -1,0 +1,182 @@
+package io.github.novakr12.soundscape
+
+import android.app.Activity
+import android.os.Build
+import android.webkit.WebView
+import android.widget.Toast
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONObject
+import java.net.URI
+
+internal class PageBridge(
+    private val activity: Activity,
+    private val settingsActions: AppSettingsActions,
+    private val host: Host,
+) {
+    interface Host {
+        fun isWebReady(): Boolean
+        fun onRequestTellPage()
+        fun onSpectrumWanted(wanted: Boolean)
+        fun onSetFullscreen(on: Boolean?)
+        fun onSaveQueue(requestId: String, name: String)
+        fun onObeyPage(text: String)
+        fun onThemeChanged()
+    }
+
+    var pageNative = false
+        private set
+    private var listening: String? = null
+    private var settingsShown: Pair<String, String>? = null
+    private var downloadsShown: Pair<String, String>? = null
+    private var deviceScript: ScriptHandler? = null
+
+    fun resetShown() {
+        settingsShown = null
+        downloadsShown = null
+    }
+
+    fun followVisible(web: WebView, server: String, currentPageUrl: String?) {
+        if (!host.isWebReady()) return
+        followSettingsPage(web, server, currentPageUrl)
+        followDownloads(web, server)
+        if (!pageNative) {
+            web.evaluateJavascript(Bridge.NATIVE_PAGE) {
+                if (!activity.isDestroyed && it == "true") pageNative = true
+            }
+        }
+    }
+
+    fun listenToPage(web: WebView, server: String): Boolean {
+        if (!host.isWebReady()) return false
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return false
+        val wanted = if (Settings(activity).token != null) Bridge.originRule(server) else null
+        if (wanted == listening) return false
+        if (listening != null) WebViewCompat.removeWebMessageListener(web, NATIVE_CHANNEL)
+        if (wanted != null) {
+            WebViewCompat.addWebMessageListener(web, NATIVE_CHANNEL, setOf(wanted)) { _, message, _, isMainFrame, _ ->
+                if (isMainFrame) fromPage(message.data)
+            }
+        }
+        listening = wanted
+        pageNative = false
+        return true
+    }
+
+    fun nameThisDevice(web: WebView, server: String) {
+        deviceScript?.remove()
+        deviceScript = null
+        if (!host.isWebReady()) return
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        val origin = Server.origin(server) ?: return
+        val settings = Settings(activity)
+        val script = Remote.pageScript(
+            settings.deviceId,
+            Remote.deviceName(Build.MODEL),
+            nativeReady = settings.token != null,
+        )
+        deviceScript = WebViewCompat.addDocumentStartJavaScript(web, script, setOf(origin))
+    }
+
+    fun detach(web: WebView) {
+        deviceScript?.remove()
+        deviceScript = null
+        if (listening != null && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            runCatching { WebViewCompat.removeWebMessageListener(web, NATIVE_CHANNEL) }
+            listening = null
+        }
+    }
+
+    private fun fromPage(text: String?) {
+        if (activity.isDestroyed || text == null) return
+        val item = runCatching { JSONObject(text) }.getOrNull() ?: return
+        pageNative = true
+        when (item.optString("do")) {
+            "hello" -> host.onRequestTellPage()
+            "autoplay" -> Settings(activity).autoplay = item.optBoolean("on")
+            "icon" -> LauncherIcon.show(
+                activity,
+                item.optString("accent").takeIf { item.has("accent") && !item.isNull("accent") },
+            )
+            "theme" -> {
+                val wanted = item.optString("theme").takeIf { item.has("theme") && !item.isNull("theme") }
+                AppTheme.apply(activity, wanted)
+                host.onThemeChanged()
+            }
+            "visualizer" -> host.onSpectrumWanted(item.optBoolean("on"))
+            "equalizer" -> {
+                val state = Equalizer.decodeObject(item) ?: return
+                Settings(activity).equalizer = state
+                AppBridgeProvider.applyEqualizer(activity)
+            }
+            "fullscreen" -> {
+                val on = if (item.has("on") && !item.isNull("on") && item.opt("on") is Boolean) {
+                    item.optBoolean("on")
+                } else {
+                    null
+                }
+                host.onSetFullscreen(on)
+            }
+            "savequeue" -> {
+                val requestId = item.optString("id").takeIf { it.isNotEmpty() } ?: return
+                host.onSaveQueue(requestId, item.optString("name"))
+            }
+            else -> {
+                if (Remote.command(item) != null) {
+                    host.onObeyPage(text)
+                }
+            }
+        }
+    }
+
+    private fun followDownloads(web: WebView, server: String) {
+        if (!host.isWebReady()) return
+        web.evaluateJavascript(DownloadData.read()) { result ->
+            if (!host.isWebReady()) return@evaluateJavascript
+            val ask = DownloadData.parse(result) ?: return@evaluateJavascript
+            for (request in ask.requests) {
+                when (request.kind) {
+                    "download" -> if (Settings(activity).token == null) {
+                        Toast.makeText(activity, R.string.downloads_connect_first, Toast.LENGTH_LONG).show()
+                    } else {
+                        Downloads.add(activity, server, request.tracks)
+                    }
+                    "remove" -> Downloads.remove(activity, request.trackIds)
+                }
+            }
+            val push = DownloadData.push(BuildConfig.VERSION_NAME, Downloads.states(activity))
+            if (ask.requests.isEmpty() && downloadsShown == ask.page to push) return@evaluateJavascript
+            downloadsShown = ask.page to push
+            web.evaluateJavascript(push, null)
+        }
+    }
+
+    private fun followSettingsPage(web: WebView, server: String, currentPageUrl: String?) {
+        if (!host.isWebReady()) return
+        val path = (currentPageUrl ?: web.url)?.let { runCatching { URI(it).rawPath }.getOrNull() }
+        val expected = "${Server.basePath(server)}/settings"
+        if (path != expected) {
+            settingsShown = null
+            return
+        }
+        web.evaluateJavascript(SettingsPage.read(server)) { result ->
+            if (!host.isWebReady()) return@evaluateJavascript
+            val ask = SettingsPage.parse(result)
+            if (ask == null) {
+                settingsShown = null
+                return@evaluateJavascript
+            }
+            var error: String? = null
+            for (command in ask.commands) error = settingsActions.obey(command) ?: error
+            val payload = SettingsPage.payload(settingsActions.view(), error)
+            if (error == null && settingsShown == ask.page to payload) return@evaluateJavascript
+            settingsShown = ask.page to payload
+            web.evaluateJavascript(SettingsPage.pushScript(payload), null)
+        }
+    }
+
+    companion object {
+        private const val NATIVE_CHANNEL = "soundscapeNative"
+    }
+}

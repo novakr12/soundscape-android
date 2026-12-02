@@ -100,6 +100,9 @@ object Bridge {
     const val CLOSE_THEATER =
         "(() => { const b = document.querySelector('.theater:not([hidden]) [aria-label=\"Close now playing view\"]'); if (!b) return false; b.click(); return true; })()"
 
+    const val CLOSE_OVERLAY =
+        "(() => { const p = window.soundscapePlayer; if (p && typeof p.closeOverlay === 'function') return Boolean(p.closeOverlay()); const dialogs = document.querySelectorAll('dialog[open]'); const d = dialogs[dialogs.length - 1]; if (d) { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); if (d.open) d.close(); return true; } const b = document.querySelector('.theater:not([hidden]) [aria-label=\"Close now playing view\"]'); if (!b) return false; b.click(); return true; })()"
+
     fun volumeGain(volume: Double): Double {
         if (!volume.isFinite()) return 0.0
         val clamped = volume.coerceIn(0.0, 1.0)

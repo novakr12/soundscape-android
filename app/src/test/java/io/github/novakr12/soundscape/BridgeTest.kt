@@ -225,6 +225,15 @@ class BridgeTest {
         assertFalse(Bridge.CLOSE_THEATER.contains(".theater ["))
     }
 
+    @Test
+    fun closesOpenDialogBeforeTheaterOnBack() {
+        assertTrue(Bridge.CLOSE_OVERLAY.contains("p.closeOverlay"))
+        assertTrue(Bridge.CLOSE_OVERLAY.contains("dialog[open]"))
+        assertTrue(Bridge.CLOSE_OVERLAY.contains("key: 'Escape'"))
+        assertTrue(Bridge.CLOSE_OVERLAY.contains("d.close()"))
+        assertTrue(Bridge.CLOSE_OVERLAY.contains(".theater:not([hidden]) [aria-label=\"Close now playing view\"]"))
+    }
+
     private fun parseQuotedJson(script: String): org.json.JSONObject {
         val quoted = script.substringAfter("JSON.parse(").substringBefore("))")
         return org.json.JSONObject(org.json.JSONObject("{\"v\":$quoted}").getString("v"))
