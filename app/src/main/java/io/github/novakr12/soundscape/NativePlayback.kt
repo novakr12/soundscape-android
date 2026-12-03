@@ -287,6 +287,7 @@ internal class NativePlayback(
             service.main.removeCallbacks(sleepFadeTick)
             player.volume = volumeAt(player.currentMediaItemIndex)
         }
+        changed()
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {

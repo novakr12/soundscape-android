@@ -5,6 +5,7 @@ import android.os.Looper
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 class RemoteLink(
@@ -17,6 +18,7 @@ class RemoteLink(
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val posts = Pools.serial("soundscape-remote-posts")
+    private val reportSeq = AtomicLong(0)
 
     @Volatile
     private var running = false
@@ -27,9 +29,7 @@ class RemoteLink(
 
     private val heartbeat = object : Runnable {
         override fun run() {
-            if (!running) return
             reportNow()
-            main.postDelayed(this, Remote.HEARTBEAT_MS)
         }
     }
     private val soon = Runnable { reportNow() }
@@ -69,8 +69,14 @@ class RemoteLink(
 
     private fun reportNow() {
         if (!running) return
+        main.removeCallbacks(heartbeat)
+        main.postDelayed(heartbeat, Remote.HEARTBEAT_MS)
+        val seq = reportSeq.incrementAndGet()
         val body = Remote.report(id, name, snapshot())
-        later { post("/api/devices", body) }
+        later {
+            if (reportSeq.get() != seq) return@later
+            post("/api/devices", body)
+        }
     }
 
     private fun take() {
@@ -175,7 +181,7 @@ class RemoteLink(
     }
 
     private companion object {
-        const val REPORT_AFTER_MS = 400L
+        const val REPORT_AFTER_MS = 150L
         const val READ_TIMEOUT_MS = 60_000
         const val RETRY_AFTER_MS = 5_000L
     }

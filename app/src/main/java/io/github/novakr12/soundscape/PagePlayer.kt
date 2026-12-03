@@ -144,6 +144,9 @@ class PagePlayer(
         val state = page ?: return Futures.immediateVoidFuture()
         if (state.remote == null && mediaItemIndex in state.tracks.indices) {
             page = state.copy(position = mediaItemIndex, time = positionMs.coerceAtLeast(0) / 1000.0, duration = null)
+        } else if (state.remote != null && mediaItemIndex == state.position) {
+            page = state.copy(time = positionMs.coerceAtLeast(0) / 1000.0)
+            updatedAtMs = SystemClock.elapsedRealtime()
         }
         val command = when {
             seekCommand == Player.COMMAND_SEEK_TO_NEXT || seekCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM ->

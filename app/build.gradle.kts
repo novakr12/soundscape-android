@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.novakr12.soundscape"
         minSdk = 26
         targetSdk = 36
-        versionCode = 33
-        versionName = "0.13.3"
+        versionCode = 34
+        versionName = "0.13.4"
     }
 
     signingConfigs {
