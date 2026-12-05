@@ -10,6 +10,7 @@ sealed class SettingsCommand {
     data object ChangeServer : SettingsCommand()
     data object NotificationSettings : SettingsCommand()
     data object OpenDownloads : SettingsCommand()
+    data object CheckUpdate : SettingsCommand()
     data object DownloadUpdate : SettingsCommand()
 }
 
@@ -28,6 +29,7 @@ data class AppSettingsView(
     val streakReminder: Boolean = false,
     val updateNotice: Boolean = true,
     val update: String? = null,
+    val updateStatus: String? = null,
     val discord: Boolean = false,
     val discordAppId: String? = null,
 )
@@ -91,6 +93,7 @@ object SettingsPage {
                 "change-server" -> SettingsCommand.ChangeServer
                 "notification-settings" -> SettingsCommand.NotificationSettings
                 "open-downloads" -> SettingsCommand.OpenDownloads
+                "check-update" -> SettingsCommand.CheckUpdate
                 "download-update" -> SettingsCommand.DownloadUpdate
                 else -> null
             }
@@ -115,6 +118,7 @@ object SettingsPage {
                 .put(OPTION_STREAK, view.streakReminder)
                 .put(OPTION_UPDATE, view.updateNotice)
                 .put("update", view.update ?: JSONObject.NULL)
+                .put("update_status", view.updateStatus ?: JSONObject.NULL)
                 .put(OPTION_DISCORD, view.discord)
                 .put("discord_app_id", view.discordAppId ?: JSONObject.NULL),
         )

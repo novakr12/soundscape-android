@@ -110,6 +110,20 @@ class NoticeWorker(context: Context, parameters: WorkerParameters) : Worker(cont
             )
         }
 
+        fun checkForUpdateNow(context: Context, settings: Settings): String {
+            val (status, body) = fetch(Extras.LATEST, null) ?: return "error"
+            if (status != 200 || body == null) return "error"
+            val latest = Extras.releaseVersion(body) ?: return "error"
+            settings.updateCheckedAt = System.currentTimeMillis()
+            return if (Extras.newer(BuildConfig.VERSION_NAME, latest)) {
+                settings.updateAvailable = latest
+                "available"
+            } else {
+                settings.updateAvailable = null
+                "up-to-date"
+            }
+        }
+
         fun fetch(address: String, token: String?): Pair<Int, String?>? = runCatching {
             val answer = Net.get(
                 address = address,

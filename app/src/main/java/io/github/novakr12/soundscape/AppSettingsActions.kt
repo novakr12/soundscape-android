@@ -12,6 +12,9 @@ internal class AppSettingsActions(
     private val startNotifications: () -> Unit,
     private val onWorker: (() -> Unit) -> Unit,
 ) {
+    @Volatile
+    private var updateStatus: String? = null
+
     fun view(): AppSettingsView {
         val settings = Settings(activity)
         return AppSettingsView(
@@ -27,6 +30,7 @@ internal class AppSettingsActions(
             streakReminder = settings.streakReminder,
             updateNotice = settings.updateNotice,
             update = settings.updateAvailable?.takeIf { Extras.newer(BuildConfig.VERSION_NAME, it) },
+            updateStatus = updateStatus,
             discord = settings.discord,
             discordAppId = settings.discordAppId,
         )
@@ -74,6 +78,12 @@ internal class AppSettingsActions(
             SettingsCommand.Disconnect -> disconnect()
             SettingsCommand.ChangeServer -> activity.startActivity(Intent(activity, SetupActivity::class.java))
             SettingsCommand.OpenDownloads -> activity.startActivity(Intent(activity, DownloadsActivity::class.java))
+            SettingsCommand.CheckUpdate -> {
+                if (updateStatus == "checking") return null
+                updateStatus = "checking"
+                val app = activity.applicationContext
+                onWorker { updateStatus = NoticeWorker.checkForUpdateNow(app, Settings(app)) }
+            }
             SettingsCommand.DownloadUpdate -> try {
                 activity.startActivity(Intent(Intent.ACTION_VIEW, Extras.RELEASES.toUri()))
             } catch (_: ActivityNotFoundException) {

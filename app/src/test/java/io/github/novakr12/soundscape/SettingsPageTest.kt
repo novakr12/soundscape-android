@@ -21,7 +21,7 @@ class SettingsPageTest {
                 {"do":"discord-app","id":123},
                 {"do":"option","name":"scrobbling","value":true},
                 {"do":"option","name":"notifications","value":"yes"},
-                {"do":"connect"},{"do":"disconnect"},{"do":"change-server"},{"do":"notification-settings"},{"do":"open-downloads"},{"do":"download-update"},
+                {"do":"connect"},{"do":"disconnect"},{"do":"change-server"},{"do":"notification-settings"},{"do":"open-downloads"},{"do":"check-update"},{"do":"download-update"},
                 {"do":"sign-out"},"connect"
             ]}""",
         )!!
@@ -39,6 +39,7 @@ class SettingsPageTest {
                 SettingsCommand.ChangeServer,
                 SettingsCommand.NotificationSettings,
                 SettingsCommand.OpenDownloads,
+                SettingsCommand.CheckUpdate,
                 SettingsCommand.DownloadUpdate,
             ),
             ask.commands,
@@ -74,6 +75,7 @@ class SettingsPageTest {
                     "3 songs · 20 MB",
                     streakReminder = true,
                     update = "0.5.0",
+                    updateStatus = "available",
                     discord = true,
                     discordAppId = "1234567890123456789",
                 ),
@@ -93,11 +95,13 @@ class SettingsPageTest {
         assertTrue(settings.getBoolean("streak_reminder"))
         assertTrue(settings.getBoolean("update_notice"))
         assertEquals("0.5.0", settings.getString("update"))
+        assertEquals("available", settings.getString("update_status"))
         assertTrue(settings.getBoolean("discord"))
         assertEquals("1234567890123456789", settings.getString("discord_app_id"))
         val minimal = JSONObject(SettingsPage.payload(AppSettingsView("1", false, null, true, true, true), "x"))
             .getJSONObject("settings")
         assertTrue(minimal.isNull("user"))
+        assertTrue(minimal.isNull("update_status"))
         assertFalse(minimal.getBoolean("discord"))
         assertTrue(minimal.isNull("discord_app_id"))
     }
