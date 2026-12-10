@@ -19,6 +19,13 @@ object Server {
         return "$scheme://$host$port$path"
     }
 
+    private val OPENS_OUTSIDE = setOf("http", "https", "mailto")
+
+    fun opensOutside(address: String): Boolean {
+        val scheme = runCatching { URI(address.trim()).scheme }.getOrNull() ?: return false
+        return scheme.lowercase() in OPENS_OUTSIDE
+    }
+
     fun isOwnPage(server: String, address: String): Boolean {
         val home = runCatching { URI(server.trim()) }.getOrNull() ?: return false
         val there = runCatching { URI(address.trim()) }.getOrNull() ?: return false

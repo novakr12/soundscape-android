@@ -56,4 +56,15 @@ class ServerTest {
         assertFalse(Server.looksLikeSoundscape("<html>Hello</html>"))
         assertEquals("https://music.example.com/api/info", Server.infoAddress("https://music.example.com"))
     }
+
+    @Test
+    fun opensOnlyWebAndMailLinksInOtherApps() {
+        assertTrue(Server.opensOutside("https://artist.bandcamp.com/"))
+        assertTrue(Server.opensOutside("http://example.com/"))
+        assertTrue(Server.opensOutside("mailto:hi@example.com"))
+        assertFalse(Server.opensOutside("intent://scan/#Intent;scheme=zxing;end"))
+        assertFalse(Server.opensOutside("file:///sdcard/secret"))
+        assertFalse(Server.opensOutside("javascript:alert(1)"))
+        assertFalse(Server.opensOutside("not a link"))
+    }
 }

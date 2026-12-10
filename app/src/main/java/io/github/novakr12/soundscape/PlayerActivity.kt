@@ -495,6 +495,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun openOutside(address: Uri) {
+        if (!Server.opensOutside(address.toString())) return
         try {
             startActivity(Intent(Intent.ACTION_VIEW, address))
         } catch (_: ActivityNotFoundException) {
