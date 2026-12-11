@@ -264,12 +264,20 @@ class DownloadsActivity : AppCompatActivity() {
                     minHeight = dp(48)
                 }
                 val howView = text(getString(R.string.downloads_how), 15f, muted = true)
+                val localButton = Button(this@DownloadsActivity).apply {
+                    text = getString(R.string.downloads_open_local)
+                    isAllCaps = false
+                    setOnClickListener {
+                        startActivity(android.content.Intent(this@DownloadsActivity, LocalMusicActivity::class.java))
+                    }
+                }
                 view = LinearLayout(this@DownloadsActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     addView(titleView)
                     addView(summaryView)
                     addView(wifiSwitch)
                     addView(howView)
+                    addView(localButton)
                 }
                 holder = HeaderHolder(summaryView, wifiSwitch, howView)
                 view.tag = holder

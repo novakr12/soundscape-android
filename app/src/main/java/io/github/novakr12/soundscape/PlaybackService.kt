@@ -643,6 +643,13 @@ class PlaybackService : MediaLibraryService() {
         val app = applicationContext
         val playedAt = System.currentTimeMillis() / 1000
         onReporter {
+            if (LocalLibrary.isLocalTrackId(track.trackId)) {
+                if (kind == "play" && token.isNotEmpty() && server != OFFLINE) {
+                    OfflinePlays.add(app, track, playedAt)
+                    OfflinePlays.send(app)
+                }
+                return@onReporter
+            }
             val sent = token.isNotEmpty() && server != OFFLINE && runCatching {
                 val body = JSONObject().put("trackId", track.trackId)
                 track.songId?.let { body.put("songId", it) }

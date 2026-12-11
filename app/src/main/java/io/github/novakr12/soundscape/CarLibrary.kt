@@ -299,6 +299,18 @@ class CarLibrary(
             }
             return future
         }
+        if (node == Car.LOCAL) {
+            val future = SettableFuture.create<Loaded>()
+            Pools.io.execute {
+                try {
+                    val songs = LocalLibraryStore.tracksForPlayback(app).map { CarEntry.Song(it) }
+                    future.set(Loaded.Page(CarPage(true, app.getString(R.string.car_local), songs)))
+                } catch (error: Throwable) {
+                    future.setException(error)
+                }
+            }
+            return future
+        }
         val now = System.currentTimeMillis()
         if (!fresh) {
             pages[node]?.takeIf { now - it.first < KEEP_MS }?.let { return Futures.immediateFuture(Loaded.Page(it.second)) }
@@ -353,6 +365,7 @@ class CarLibrary(
         folder(CarEntry.Folder("playlists", app.getString(R.string.car_playlists), null, null, false)),
         folder(CarEntry.Folder(Car.SHUFFLE, app.getString(R.string.car_shuffle), null, null, true)),
         folder(CarEntry.Folder(Car.DOWNLOADS, app.getString(R.string.car_downloads), null, null, true)),
+        folder(CarEntry.Folder(Car.LOCAL, app.getString(R.string.car_local), null, null, true)),
     )
 
     private fun folder(entry: CarEntry.Folder): MediaItem {
@@ -410,7 +423,11 @@ class CarLibrary(
         fun playableItem(context: Context, server: String, track: BridgeTrack): MediaItem = MediaItem.Builder()
             .setMediaId(track.trackId)
             .setUri(Bridge.streamAddress(server, track))
-            .setCustomCacheKey(track.trackId)
+            .apply {
+                if (!LocalLibrary.isLocalTrackId(track.trackId)) {
+                    setCustomCacheKey(track.trackId)
+                }
+            }
             .setMediaMetadata(metadata(context, track, server.takeIf { it != OFFLINE }))
             .build()
     }

@@ -22,10 +22,11 @@ object Car {
     const val ROOT = "root"
     const val SHUFFLE = "shuffle"
     const val DOWNLOADS = "downloads"
+    const val LOCAL = "local"
     private const val SONG = "song|"
     private const val SEARCH = "search:"
     private const val MOST_ITEMS = 500
-    private val NODE = Regex("^(root|playlists|shuffle|downloads|albums:(added|played|album)|(album|playlist):[A-Za-z0-9_-]{1,64})$")
+    private val NODE = Regex("^(root|playlists|shuffle|downloads|local|albums:(added|played|album)|(album|playlist):[A-Za-z0-9_-]{1,64})$")
     private val COVER = Regex("^/api/navidrome/cover/[A-Za-z0-9_-]{1,64}$")
 
     fun isNode(text: String) = NODE.matches(text) || isSearch(text)
@@ -36,7 +37,7 @@ object Car {
 
     fun queryOf(node: String) = node.removePrefix(SEARCH)
 
-    fun isPlayableFolder(node: String) = node == SHUFFLE || node == DOWNLOADS || node.startsWith("album:") || node.startsWith("playlist:")
+    fun isPlayableFolder(node: String) = node == SHUFFLE || node == DOWNLOADS || node == LOCAL || node.startsWith("album:") || node.startsWith("playlist:")
 
     fun songId(parent: String, index: Int) = "$SONG$parent|$index"
 

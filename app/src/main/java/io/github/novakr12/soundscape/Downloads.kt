@@ -105,13 +105,14 @@ object Downloads {
     fun playing(context: Context): DataSource.Factory {
         val app = context.applicationContext
         val upstream = withToken(app)
-        return DataSource.Factory {
+        val downstream = DataSource.Factory {
             if (!hasDownloadStore(app)) {
                 upstream.createDataSource()
             } else {
                 cacheDataSourceFactory(app, upstream).createDataSource()
             }
         }
+        return androidx.media3.datasource.DefaultDataSource.Factory(app, downstream)
     }
 
     private fun cacheDataSourceFactory(app: Context, upstream: DataSource.Factory): CacheDataSource.Factory =

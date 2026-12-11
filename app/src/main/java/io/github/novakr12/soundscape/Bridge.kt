@@ -157,10 +157,10 @@ object Bridge {
         return state.copy(tracks = listOf(track, track, track), position = 1, repeat = "off")
     }
 
-    fun streamAddress(server: String, track: BridgeTrack): String = if (track.songId != null) {
-        "$server/api/full-song/${encodeQueryPart(track.songId)}"
-    } else {
-        "$server/api/listen/${encodeQueryPart(track.trackId)}"
+    fun streamAddress(server: String, track: BridgeTrack): String = when {
+        LocalLibrary.isLocalTrackId(track.trackId) -> LocalLibrary.uriFromTrackId(track.trackId)
+        track.songId != null -> "$server/api/full-song/${encodeQueryPart(track.songId)}"
+        else -> "$server/api/listen/${encodeQueryPart(track.trackId)}"
     }
 
     fun coverAddress(server: String, cover: String?): String? = when {

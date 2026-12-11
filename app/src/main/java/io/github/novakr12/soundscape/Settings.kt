@@ -102,6 +102,10 @@ class Settings(context: Context) {
         get() = getBoolean(WIFI_ONLY, false)
         set(value) = putBoolean(WIFI_ONLY, value)
 
+    var localFolders: String?
+        get() = getString(LOCAL_FOLDERS)
+        set(value) = putString(LOCAL_FOLDERS, value)
+
     var notifications: Boolean
         get() = getBoolean(NOTIFICATIONS, true)
         set(value) = putBoolean(NOTIFICATIONS, value)
@@ -252,6 +256,7 @@ class Settings(context: Context) {
         const val VOLUME = "volume"
         const val EQUALIZER = "equalizer"
         const val WIFI_ONLY = "downloads_wifi_only"
+        const val LOCAL_FOLDERS = "local_folders"
         const val DEVICE_ID = "device_id"
         const val WEEKLY_RECAP = "weekly_recap"
         const val STREAK_REMINDER = "streak_reminder"

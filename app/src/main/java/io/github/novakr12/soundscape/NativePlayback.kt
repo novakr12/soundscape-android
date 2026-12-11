@@ -120,7 +120,8 @@ internal class NativePlayback(
             seed.trackId == refillingFor ||
             now < refillRetryAt ||
             token.isEmpty() ||
-            server == CarLibrary.OFFLINE
+            server == CarLibrary.OFFLINE ||
+            LocalLibrary.isLocalTrackId(seed.trackId)
         ) {
             return
         }
@@ -509,7 +510,7 @@ internal class NativePlayback(
     }
 
     private fun currentSavedQueue(): SavedQueue? {
-        if (server == CarLibrary.OFFLINE || tracks.isEmpty()) return null
+        if (server == CarLibrary.OFFLINE || tracks.isEmpty() || tracks.any { LocalLibrary.isLocalTrackId(it.trackId) }) return null
         val index = player.currentMediaItemIndex
         if (index !in tracks.indices) return null
         val repeat = when (player.repeatMode) {
@@ -529,7 +530,7 @@ internal class NativePlayback(
     }
 
     private fun scheduleSaveQueue(delayMs: Long = SAVE_QUEUE_DEBOUNCE_MS) {
-        if (server == CarLibrary.OFFLINE || tracks.isEmpty()) return
+        if (server == CarLibrary.OFFLINE || tracks.isEmpty() || tracks.any { LocalLibrary.isLocalTrackId(it.trackId) }) return
         service.main.removeCallbacks(saveQueueLater)
         service.main.postDelayed(saveQueueLater, delayMs)
     }

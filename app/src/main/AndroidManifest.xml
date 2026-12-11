@@ -218,6 +218,10 @@
             android:name=".DownloadsActivity"
             android:exported="false"
             android:label="@string/downloads_title" />
+        <activity
+            android:name=".LocalMusicActivity"
+            android:exported="false"
+            android:label="@string/local_title" />
 
         <activity
             android:name=".SetupActivity"

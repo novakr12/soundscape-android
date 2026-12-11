@@ -168,6 +168,9 @@ class PlayerActivity : AppCompatActivity() {
         findViewById<Button>(R.id.play_downloads).setOnClickListener {
             startActivity(Intent(this, DownloadsActivity::class.java))
         }
+        findViewById<Button>(R.id.play_local).setOnClickListener {
+            startActivity(Intent(this, LocalMusicActivity::class.java))
+        }
         findViewById<Button>(R.id.change_server).setOnClickListener {
             startActivity(Intent(this, SetupActivity::class.java))
         }
