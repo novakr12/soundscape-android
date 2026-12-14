@@ -1,6 +1,7 @@
 package io.github.novakr12.soundscape
 
 import android.content.ComponentName
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.os.Bundle
@@ -20,6 +21,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
@@ -93,6 +95,12 @@ class DownloadsActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         matchBarsToTheme()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lastShown = null
+        show()
     }
 
     override fun onDestroy() {
@@ -288,6 +296,7 @@ class DownloadsActivity : AppCompatActivity() {
             holder.summary.text = item.summary ?: getString(R.string.downloads_none)
             holder.wifi.setOnCheckedChangeListener(null)
             holder.wifi.isChecked = item.wifiOnly
+            tintSwitch(holder.wifi)
             holder.wifi.setOnCheckedChangeListener { _, checked ->
                 Downloads.setWifiOnly(this@DownloadsActivity, checked)
             }
@@ -382,6 +391,20 @@ class DownloadsActivity : AppCompatActivity() {
         val play: Button,
         val remove: Button,
     )
+
+    private fun tintSwitch(toggle: SwitchCompat) {
+        val accent = AppAccent.currentColor(this)
+        val muted = ContextCompat.getColor(this, R.color.muted)
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        toggle.thumbTintList = ColorStateList(states, intArrayOf(accent, muted))
+        toggle.trackTintList = ColorStateList(
+            states,
+            intArrayOf(
+                ColorUtils.setAlphaComponent(accent, 0x77),
+                ColorUtils.setAlphaComponent(muted, 0x44),
+            ),
+        )
+    }
 
     private fun text(value: String, size: Float, bold: Boolean = false, muted: Boolean = false) = TextView(this).apply {
         text = value
