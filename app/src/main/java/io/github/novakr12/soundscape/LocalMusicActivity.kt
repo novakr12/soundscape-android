@@ -194,6 +194,12 @@ class LocalMusicActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    override fun onResume() {
+        super.onResume()
+        updateHeader()
+        adapter.notifyDataSetChanged()
+    }
+
     override fun onStop() {
         controller = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
@@ -281,8 +287,8 @@ class LocalMusicActivity : AppCompatActivity() {
     }
 
     private fun updateTabStyle(button: Button, selected: Boolean) {
-        val colorRes = if (selected) R.color.accent else R.color.muted
-        button.setTextColor(ContextCompat.getColor(this, colorRes))
+        val color = if (selected) AppAccent.currentColor(this) else ContextCompat.getColor(this, R.color.muted)
+        button.setTextColor(color)
         button.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
     }
 
@@ -295,12 +301,29 @@ class LocalMusicActivity : AppCompatActivity() {
     private fun playTracks(tracks: List<BridgeTrack>, at: Int) {
         if (tracks.isEmpty()) return
         val safeIndex = at.coerceIn(0, tracks.lastIndex)
+        val track = tracks[safeIndex]
+        if (AppAccent.isFromCover(this) && LocalLibrary.isLocalTrackId(track.trackId)) {
+            refreshCoverAccent(LocalLibrary.uriFromTrackId(track.trackId))
+        }
         val attached = controller
         if (attached == null) {
             pendingPlay = tracks to safeIndex
             return
         }
         sendPlayLocal(attached, tracks, safeIndex)
+    }
+
+    private fun refreshCoverAccent(uriString: String) {
+        val ctx = applicationContext
+        Pools.io.execute {
+            val extracted = AppAccent.extractFromMediaUri(ctx, uriString)
+            AppAccent.applyCoverColor(ctx, extracted)
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                updateHeader()
+                adapter.notifyDataSetChanged()
+            }
+        }
     }
 
     private fun sendPlayLocal(target: MediaController, tracks: List<BridgeTrack>, at: Int) {
@@ -443,7 +466,7 @@ class LocalMusicActivity : AppCompatActivity() {
                     android.R.attr.borderlessButtonStyle,
                 ).apply {
                     isAllCaps = false
-                    setTextColor(ContextCompat.getColor(context, R.color.accent))
+                    setTextColor(AppAccent.currentColor(context))
                 }
                 addView(
                     textBox,
@@ -458,6 +481,7 @@ class LocalMusicActivity : AppCompatActivity() {
             val titleView = textBox.getChildAt(0) as TextView
             val subtitleView = textBox.getChildAt(1) as TextView
             val actionButton = row.getChildAt(1) as Button
+            actionButton.setTextColor(AppAccent.currentColor(this@LocalMusicActivity))
 
             when (groupMode) {
                 LocalGroupMode.SONGS -> {

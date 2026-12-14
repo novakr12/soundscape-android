@@ -99,6 +99,12 @@ internal class PageBridge(
                 activity,
                 item.optString("accent").takeIf { item.has("accent") && !item.isNull("accent") },
             )
+            "accent" -> {
+                val accent = item.optString("accent").takeIf { item.has("accent") && !item.isNull("accent") }
+                val fallback = item.optString("fallback").takeIf { item.has("fallback") && !item.isNull("fallback") }
+                val fromCover = if (item.has("fromCover") && !item.isNull("fromCover")) item.optBoolean("fromCover") else null
+                AppAccent.applyFromPage(activity, accent, fallback, fromCover)
+            }
             "theme" -> {
                 val wanted = item.optString("theme").takeIf { item.has("theme") && !item.isNull("theme") }
                 AppTheme.apply(activity, wanted)
