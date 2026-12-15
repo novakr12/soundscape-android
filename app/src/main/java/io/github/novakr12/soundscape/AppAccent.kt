@@ -1,6 +1,7 @@
 package io.github.novakr12.soundscape
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
@@ -14,6 +15,8 @@ import kotlin.math.roundToInt
 object AppAccent {
     const val DEFAULT = "#1db954"
     const val DEFAULT_COLOR = 0xFF1DB954.toInt()
+    const val MONOCHROME_DARK = "#c8c8d0"
+    const val MONOCHROME_LIGHT = "#52525b"
 
     private const val PREFS = "soundscape_ui"
     private const val KEY_ACCENT = "accent"
@@ -40,10 +43,12 @@ object AppAccent {
         val bucketR = DoubleArray(12)
         val bucketG = DoubleArray(12)
         val bucketB = DoubleArray(12)
+        var opaqueCount = 0
 
         for (pixel in argbPixels) {
             val alpha = (pixel ushr 24) and 0xFF
             if (alpha < 128) continue
+            opaqueCount++
             val r = ((pixel ushr 16) and 0xFF) / 255.0
             val g = ((pixel ushr 8) and 0xFF) / 255.0
             val b = (pixel and 0xFF) / 255.0
@@ -63,6 +68,8 @@ object AppAccent {
             bucketB[index] += b * weight
         }
 
+        if (opaqueCount == 0) return null
+
         var bestIndex = 0
         for (i in 1 until 12) {
             if (bucketWeight[i] > bucketWeight[bestIndex]) {
@@ -70,7 +77,7 @@ object AppAccent {
             }
         }
         val bestWeight = bucketWeight[bestIndex]
-        if (bestWeight <= 0.0) return null
+        if (bestWeight <= 0.0 || bestWeight < opaqueCount * 0.002) return MONOCHROME_DARK
 
         val (hue, sat, lightness) = rgbToHsl(
             bucketR[bestIndex] / bestWeight,
@@ -105,11 +112,20 @@ object AppAccent {
         }
     }
 
+    fun resolveForTheme(color: String?, dark: Boolean): String? {
+        if (!isValidHex(color)) return null
+        val normalized = normalize(color)
+        return if (!dark && normalized == MONOCHROME_DARK) MONOCHROME_LIGHT else normalized
+    }
+
     fun applyCoverColor(context: Context, color: String?): Int {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val fallback = prefs.getString(KEY_FALLBACK, DEFAULT)
-        val next = if (prefs.getBoolean(KEY_FROM_COVER, false) && isValidHex(color)) {
-            normalize(color)
+        val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val themed = resolveForTheme(color, dark)
+        val next = if (prefs.getBoolean(KEY_FROM_COVER, false) && themed != null) {
+            themed
         } else {
             normalize(fallback)
         }

@@ -17,11 +17,16 @@ class AppAccentTest {
     }
 
     @Test
-    fun extractsVibrantAmbientColorAndIgnoresGrayscaleOrTransparentPixels() {
+    fun extractsVibrantOrMonochromeAmbientColorAndIgnoresTransparentPixels() {
+        val transparent = IntArray(8) { 0x00FF0000 }
+        assertNull(AppAccent.extractAmbientColor(transparent))
+
         val grayAndTransparent = IntArray(8) { index ->
             if (index < 4) 0x00FF0000 else 0xFF808080.toInt()
         }
-        assertNull(AppAccent.extractAmbientColor(grayAndTransparent))
+        assertEquals(AppAccent.MONOCHROME_DARK, AppAccent.extractAmbientColor(grayAndTransparent))
+        assertEquals(AppAccent.MONOCHROME_DARK, AppAccent.resolveForTheme(AppAccent.MONOCHROME_DARK, true))
+        assertEquals(AppAccent.MONOCHROME_LIGHT, AppAccent.resolveForTheme(AppAccent.MONOCHROME_DARK, false))
 
         val bluePixels = IntArray(8) { index ->
             if (index < 2) 0x0000FF00 else 0xFF2563EB.toInt()
