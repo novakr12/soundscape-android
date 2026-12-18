@@ -1,6 +1,7 @@
 package io.github.novakr12.soundscape
 
 import android.app.Notification
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
@@ -22,7 +23,8 @@ class SongDownloadService : DownloadService(
 
     override fun getDownloadManager(): DownloadManager = Downloads.manager(this)
 
-    override fun getScheduler(): Scheduler = PlatformScheduler(this, JOB_ID)
+    override fun getScheduler(): Scheduler? =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) PlatformScheduler(this, JOB_ID) else null
 
     override fun getForegroundNotification(downloads: MutableList<Download>, notMetRequirements: Int): Notification =
         helper.buildProgressNotification(

@@ -1,7 +1,6 @@
 package io.github.novakr12.soundscape
 
 import android.content.Intent
-import android.content.res.Configuration
 import android.os.Bundle
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
@@ -19,7 +18,11 @@ class SetupActivity : AppCompatActivity() {
         setContentView(R.layout.activity_setup)
         val root = findViewById<android.view.View>(R.id.setup_root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime(),
+            )
             view.updatePadding(top = bars.top, bottom = bars.bottom, left = bars.left, right = bars.right)
             insets
         }
@@ -58,11 +61,6 @@ class SetupActivity : AppCompatActivity() {
             if (action == EditorInfo.IME_ACTION_GO) go()
             action == EditorInfo.IME_ACTION_GO
         }
-    }
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        matchBarsToTheme()
     }
 
     private fun check(server: String): String? = try {

@@ -160,7 +160,10 @@ class PlaybackService : MediaLibraryService() {
                 )
             }
             PlaybackBridge.ACTION_PLAY_DOWNLOADS -> {
-                val tracks = PlaybackCodecs.decodeTracks(args.getString(PlaybackBridge.KEY_TRACKS_JSON))
+                val json = args.getString(PlaybackBridge.KEY_TRACKS_FILE)
+                    ?.let { QueueOps.consumeStagedTracks(filesDir, it) }
+                    ?: args.getString(PlaybackBridge.KEY_TRACKS_JSON)
+                val tracks = PlaybackCodecs.decodeTracks(json)
                 val index = args.getInt(PlaybackBridge.KEY_INDEX, 0)
                 if (tracks.isEmpty()) {
                     SessionResult(SessionError.ERROR_BAD_VALUE)
@@ -280,14 +283,14 @@ class PlaybackService : MediaLibraryService() {
         updateDiscord(force = true)
     }
 
-    fun stopNative() {
+    fun stopNative(saveQueue: Boolean = true) {
         handingBack = false
         val running = native ?: return
         native = null
         if (::session.isInitialized && ::pagePlayer.isInitialized && session.player === running.player) {
             session.player = pagePlayer
         }
-        running.release()
+        running.release(saveQueue = saveQueue)
         sendNativeState()
     }
 
@@ -301,6 +304,7 @@ class PlaybackService : MediaLibraryService() {
 
     fun clearSavedQueue() {
         QueueOps.clearFile(filesDir)
+        onReporter { QueueOps.clearFile(filesDir) }
     }
 
     private fun maybeRestoreQueue() {
@@ -460,7 +464,8 @@ class PlaybackService : MediaLibraryService() {
         stopNative()
         sendRunInPage(Bridge.command("pause"))
         val settings = Settings(this)
-        val state = PageState(tracks, at.coerceIn(tracks.indices), 0.0, null, true, 1.0, "off")
+        val volume = settings.volume ?: pagePlayer.shown?.volume ?: DEFAULT_VOLUME
+        val state = PageState(tracks, at.coerceIn(tracks.indices), 0.0, null, true, volume, "off")
         start(state, settings.server ?: OFFLINE, settings.token.orEmpty(), fromPage = false)
     }
 
@@ -478,7 +483,8 @@ class PlaybackService : MediaLibraryService() {
         val server = settings.server ?: OFFLINE
         val token = settings.token.orEmpty()
         val volume = settings.volume ?: pagePlayer.shown?.volume ?: DEFAULT_VOLUME
-        start(PageState(tracks, at, time, null, true, volume, "off"), server, token, fromPage = true).replaced = true
+        sendRunInPage(Bridge.command("pause"))
+        start(PageState(tracks, at, time, null, true, volume, "off"), server, token, fromPage = false).replaced = true
     }
 
     private fun start(

@@ -359,16 +359,27 @@ internal class NativePlayback(
 
     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
         if (mutatingTimeline || reason != Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) return
-        changed()
         val now = (0 until player.mediaItemCount).map {
             Car.trackFrom(player.getMediaItemAt(it).mediaMetadata.extras?.getString(CarLibrary.TRACK))
         }
-        if (now.isEmpty() || now.any { it == null }) return
+        if (now.isEmpty() || now.any { it == null }) {
+            changed()
+            return
+        }
         val known = now.filterNotNull()
-        if (known.map { it.trackId } == tracks.map { it.trackId }) return
+        if (known.map { it.trackId } == tracks.map { it.trackId }) {
+            changed()
+            return
+        }
         tracks = known
         replaced = true
         announced = -1
+        unshuffled = null
+        refilledAfter = null
+        refillingFor = null
+        refillRetryAt = 0L
+        consecutiveErrors = 0
+        changed()
         scheduleSaveQueue()
     }
 
@@ -414,16 +425,17 @@ internal class NativePlayback(
             }
             else -> return
         }
-        val order = tracks.toMutableList()
-        val moves = Shuffle.moves(order, wanted, from)
-        mutatingTimeline = true
-        try {
-            for ((at, to) in moves) {
-                order.add(to, order.removeAt(at))
-                player.moveMediaItem(at, to)
+        val order = ArrayList<BridgeTrack>(tracks.size).apply {
+            addAll(tracks.subList(0, from))
+            addAll(wanted)
+        }
+        if (from < tracks.size) {
+            mutatingTimeline = true
+            try {
+                player.replaceMediaItems(from, player.mediaItemCount, service.itemsFor(server, wanted))
+            } finally {
+                mutatingTimeline = false
             }
-        } finally {
-            mutatingTimeline = false
         }
         tracks = order
         replaced = true
@@ -562,20 +574,7 @@ internal class NativePlayback(
                 }
                 player.pause()
             }
-            RemoteCommand.Toggle -> if (player.playWhenReady) {
-                if (sleep.cancelFade()) {
-                    service.main.removeCallbacks(sleepFadeTick)
-                    player.volume = volumeAt(player.currentMediaItemIndex)
-                }
-                player.pause()
-            } else {
-                service.main.removeCallbacks(restoreVolumeLater)
-                restoreVolumeOnResume = false
-                if (sleep.cancelFade()) service.main.removeCallbacks(sleepFadeTick)
-                player.volume = volumeAt(player.currentMediaItemIndex)
-                if (player.playbackState == Player.STATE_IDLE) player.prepare()
-                player.play()
-            }
+            RemoteCommand.Toggle -> obey(if (player.playWhenReady) RemoteCommand.Pause else RemoteCommand.Play)
             RemoteCommand.Next -> if (player.hasNextMediaItem()) {
                 if (player.playbackState == Player.STATE_IDLE) player.prepare()
                 player.seekToNextMediaItem()
@@ -724,8 +723,8 @@ internal class NativePlayback(
         }
     }
 
-    fun release(notify: Boolean = true) {
-        flushQueueSave(async = notify)
+    fun release(notify: Boolean = true, saveQueue: Boolean = true) {
+        if (saveQueue) flushQueueSave(async = notify)
         link?.stop()
         link = null
         if (live) service.sendRunInPage(Remote.holdScript(false))

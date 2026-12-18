@@ -107,7 +107,7 @@ object LocalLibrary {
             album = album,
             cover = null,
             duration = duration,
-            level = 0.0,
+            level = 1.0,
         )
     }
 
@@ -198,7 +198,7 @@ object LocalLibrary {
                                 album = album,
                                 cover = null,
                                 duration = duration,
-                                level = 0.0,
+                                level = 1.0,
                             ),
                             folderUri = folderUri,
                             folderName = folderName,

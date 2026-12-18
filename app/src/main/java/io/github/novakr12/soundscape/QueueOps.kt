@@ -28,7 +28,14 @@ data class SavedQueue(
 
 object QueueOps {
     const val QUEUE_FILE = "player-queue.json"
+    const val PLAY_HANDOFF_PREFIX = "play-handoff-"
+    const val DOWNLOADS_HANDOFF_PREFIX = "downloads-handoff-"
+    const val INLINE_TRACKS_LIMIT_BYTES = 64 * 1024
+    private const val HANDOFF_STALE_MS = 5 * 60 * 1000L
+    private val HANDOFF_FILE_REGEX = Regex("^play-handoff-\\d+\\.json$")
+    private val DOWNLOADS_HANDOFF_FILE_REGEX = Regex("^downloads-handoff-\\d+\\.json$")
     private val REPEAT_MODES = setOf("off", "all", "one")
+    private val fileLock = Any()
 
     fun removeUpcoming(
         tracks: List<BridgeTrack>,
@@ -117,29 +124,80 @@ object QueueOps {
     }
 
     fun saveFile(dir: File, saved: SavedQueue) {
-        if (!dir.exists() && !dir.mkdirs()) return
-        val target = File(dir, QUEUE_FILE)
-        val temp = File(dir, "$QUEUE_FILE.tmp")
-        runCatching {
-            temp.writeText(encodeSavedQueue(saved), Charsets.UTF_8)
+        synchronized(fileLock) {
+            if (!dir.exists() && !dir.mkdirs()) return
+            val target = File(dir, QUEUE_FILE)
+            val temp = File(dir, "$QUEUE_FILE.tmp")
+            runCatching {
+                temp.writeText(encodeSavedQueue(saved), Charsets.UTF_8)
+                if (!temp.renameTo(target)) {
+                    temp.copyTo(target, overwrite = true)
+                    temp.delete()
+                }
+            }.onFailure {
+                runCatching { temp.delete() }
+            }
+        }
+    }
+
+    fun loadFile(dir: File, expectedServer: String): SavedQueue? = synchronized(fileLock) {
+        val file = File(dir, QUEUE_FILE)
+        val text = runCatching { if (file.isFile) file.readText(Charsets.UTF_8) else null }.getOrNull() ?: return null
+        decodeSavedQueue(text, expectedServer)
+    }
+
+    fun clearFile(dir: File) {
+        synchronized(fileLock) {
+            runCatching { File(dir, QUEUE_FILE).delete() }
+            runCatching { File(dir, "$QUEUE_FILE.tmp").delete() }
+        }
+    }
+
+    fun stagePlayTracks(dir: File, encodedJson: String): String? =
+        stageText(dir, PLAY_HANDOFF_PREFIX, encodedJson)
+
+    fun consumeStagedTracks(dir: File, fileName: String?): String? =
+        consumeStagedText(dir, PLAY_HANDOFF_PREFIX, fileName)
+
+    fun stageText(dir: File, prefix: String, encodedJson: String): String? = synchronized(fileLock) {
+        if (!dir.exists() && !dir.mkdirs()) return null
+        val cutoff = System.currentTimeMillis() - HANDOFF_STALE_MS
+        dir.listFiles { file ->
+            file.name.startsWith(prefix) && file.lastModified() < cutoff
+        }?.forEach { stale ->
+            runCatching { stale.delete() }
+        }
+        val name = "$prefix${System.nanoTime()}.json"
+        val target = File(dir, name)
+        val temp = File(dir, "$name.tmp")
+        return runCatching {
+            temp.writeText(encodedJson, Charsets.UTF_8)
             if (!temp.renameTo(target)) {
                 temp.copyTo(target, overwrite = true)
                 temp.delete()
             }
-        }.onFailure {
+            name
+        }.getOrElse {
             runCatching { temp.delete() }
+            null
         }
     }
 
-    fun loadFile(dir: File, expectedServer: String): SavedQueue? {
-        val file = File(dir, QUEUE_FILE)
-        val text = runCatching { if (file.isFile) file.readText(Charsets.UTF_8) else null }.getOrNull() ?: return null
-        return decodeSavedQueue(text, expectedServer)
-    }
-
-    fun clearFile(dir: File) {
-        runCatching { File(dir, QUEUE_FILE).delete() }
-        runCatching { File(dir, "$QUEUE_FILE.tmp").delete() }
+    fun consumeStagedText(dir: File, prefix: String, fileName: String?): String? {
+        val pattern = when (prefix) {
+            PLAY_HANDOFF_PREFIX -> HANDOFF_FILE_REGEX
+            DOWNLOADS_HANDOFF_PREFIX -> DOWNLOADS_HANDOFF_FILE_REGEX
+            else -> Regex("^${Regex.escape(prefix)}\\d+\\.json$")
+        }
+        if (fileName == null || !pattern.matches(fileName)) return null
+        val file = File(dir, fileName)
+        return try {
+            if (file.isFile) file.readText(Charsets.UTF_8) else null
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { file.delete() }
+        }
     }
 
     fun playlistRequestBody(name: String, tracks: List<BridgeTrack>, maxTracks: Int = Remote.MOST_TRACKS): String =

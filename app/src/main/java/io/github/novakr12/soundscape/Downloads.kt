@@ -11,6 +11,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -85,20 +86,28 @@ object Downloads {
         return version.get()
     }
 
+    internal fun shouldAttachToken(uri: String, server: String?): Boolean {
+        val expectedOrigin = server?.let(Server::origin) ?: return false
+        return Server.origin(uri) == expectedOrigin
+    }
+
     fun withToken(context: Context): DataSource.Factory {
         val app = context.applicationContext
-        return DataSource.Factory {
-            val token = Settings(app).token
-            val headers = buildMap {
-                put("Range", "bytes=0-")
-                if (token != null) put("Authorization", "Token $token")
+        val http = DefaultHttpDataSource.Factory()
+            .setUserAgent(Net.userAgent)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(30_000)
+        return ResolvingDataSource.Factory(http) { dataSpec ->
+            val settings = Settings(app)
+            val token = settings.token
+            val headers = HashMap(dataSpec.httpRequestHeaders)
+            if (!headers.containsKey("Range")) {
+                headers["Range"] = "bytes=0-"
             }
-            DefaultHttpDataSource.Factory()
-                .setUserAgent(Net.userAgent)
-                .setConnectTimeoutMs(15_000)
-                .setReadTimeoutMs(30_000)
-                .setDefaultRequestProperties(headers)
-                .createDataSource()
+            if (!token.isNullOrEmpty() && shouldAttachToken(dataSpec.uri.toString(), settings.server)) {
+                headers["Authorization"] = "Token $token"
+            }
+            dataSpec.buildUpon().setHttpRequestHeaders(headers).build()
         }
     }
 
@@ -368,7 +377,10 @@ object Downloads {
             if (result.getBoolean(AppBridgeProvider.KEY_UNCHANGED, false)) {
                 return synchronized(remoteLock) { remoteStored to remoteStoredVersion }
             }
-            val parsed = PlaybackCodecs.decodeStoredList(result.getString(AppBridgeProvider.KEY_JSON))
+            val json = result.getString(AppBridgeProvider.KEY_JSON_FILE)
+                ?.let { QueueOps.consumeStagedText(app.filesDir, QueueOps.DOWNLOADS_HANDOFF_PREFIX, it) }
+                ?: result.getString(AppBridgeProvider.KEY_JSON)
+            val parsed = PlaybackCodecs.decodeStoredList(json)
             val nextVersion = result.getLong(AppBridgeProvider.KEY_VERSION, -1L)
             synchronized(remoteLock) {
                 remoteStored = parsed
@@ -383,6 +395,15 @@ object Downloads {
 
     fun states(context: Context): Map<String, String> = statesWithVersion(context).first
 
+    internal fun statesIfChanged(context: Context, sinceVersion: Long): Pair<Map<String, String>, Long>? {
+        val app = context.applicationContext
+        if (SoundscapeApp.isPlaybackProcess(app) && sinceVersion >= 0L && currentVersion(app) == sinceVersion) {
+            return null
+        }
+        val (map, latest) = statesWithVersion(app)
+        return if (sinceVersion >= 0L && latest == sinceVersion) null else map to latest
+    }
+
     internal fun statesWithVersion(context: Context): Pair<Map<String, String>, Long> {
         val app = context.applicationContext
         if (!SoundscapeApp.isPlaybackProcess(app)) {
@@ -395,7 +416,10 @@ object Downloads {
             if (result.getBoolean(AppBridgeProvider.KEY_UNCHANGED, false)) {
                 return synchronized(remoteLock) { remoteStates to remoteStatesVersion }
             }
-            val parsed = PlaybackCodecs.decodeStringMap(result.getString(AppBridgeProvider.KEY_JSON))
+            val json = result.getString(AppBridgeProvider.KEY_JSON_FILE)
+                ?.let { QueueOps.consumeStagedText(app.filesDir, QueueOps.DOWNLOADS_HANDOFF_PREFIX, it) }
+                ?: result.getString(AppBridgeProvider.KEY_JSON)
+            val parsed = PlaybackCodecs.decodeStringMap(json)
             val nextVersion = result.getLong(AppBridgeProvider.KEY_VERSION, -1L)
             synchronized(remoteLock) {
                 remoteStates = parsed

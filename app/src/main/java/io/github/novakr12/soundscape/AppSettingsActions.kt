@@ -16,23 +16,23 @@ internal class AppSettingsActions(
     private var updateStatus: String? = null
 
     fun view(): AppSettingsView {
-        val settings = Settings(activity)
+        val snap = Settings(activity).settingsSnapshot()
         return AppSettingsView(
             version = BuildConfig.VERSION_NAME,
-            connected = settings.token != null,
-            user = settings.user,
-            backgroundPlayback = settings.backgroundPlayback,
-            notifications = settings.notifications,
+            connected = snap.connected,
+            user = snap.user,
+            backgroundPlayback = snap.backgroundPlayback,
+            notifications = snap.notifications,
             notificationsAllowed = NoticeWorker.allowed(activity),
-            downloadsWifiOnly = settings.downloadsWifiOnly,
+            downloadsWifiOnly = snap.downloadsWifiOnly,
             downloads = Downloads.summary(activity),
-            weeklyRecap = settings.weeklyRecap,
-            streakReminder = settings.streakReminder,
-            updateNotice = settings.updateNotice,
-            update = settings.updateAvailable?.takeIf { Extras.newer(BuildConfig.VERSION_NAME, it) },
+            weeklyRecap = snap.weeklyRecap,
+            streakReminder = snap.streakReminder,
+            updateNotice = snap.updateNotice,
+            update = snap.updateAvailable?.takeIf { Extras.newer(BuildConfig.VERSION_NAME, it) },
             updateStatus = updateStatus,
-            discord = settings.discord,
-            discordAppId = settings.discordAppId,
+            discord = snap.discord,
+            discordAppId = snap.discordAppId,
         )
     }
 

@@ -6,6 +6,20 @@ import android.os.Bundle
 import androidx.core.content.edit
 import kotlin.math.roundToLong
 
+data class SettingsSnapshot(
+    val connected: Boolean,
+    val user: String?,
+    val backgroundPlayback: Boolean,
+    val notifications: Boolean,
+    val downloadsWifiOnly: Boolean,
+    val weeklyRecap: Boolean,
+    val streakReminder: Boolean,
+    val updateNotice: Boolean,
+    val updateAvailable: String?,
+    val discord: Boolean,
+    val discordAppId: String?,
+)
+
 class Settings(context: Context) {
     private val app = context.applicationContext
     private val local = SoundscapeApp.isPlaybackProcess(app)
@@ -244,31 +258,64 @@ class Settings(context: Context) {
         stored.edit { if (value == null) remove(key) else putLong(key, value) }
     }
 
-    private companion object {
-        const val SERVER = "server"
-        const val TOKEN = "token"
-        const val USER = "user"
-        const val ASKED = "asked_to_connect"
-        const val NOTIFICATIONS = "notifications"
-        const val BACKGROUND = "background_playback"
-        const val AUTOPLAY = "autoplay"
-        const val SHUFFLE = "shuffle"
-        const val VOLUME = "volume"
-        const val EQUALIZER = "equalizer"
-        const val WIFI_ONLY = "downloads_wifi_only"
-        const val LOCAL_FOLDERS = "local_folders"
-        const val DEVICE_ID = "device_id"
-        const val WEEKLY_RECAP = "weekly_recap"
-        const val STREAK_REMINDER = "streak_reminder"
-        const val UPDATE_NOTICE = "update_notice"
-        const val DISCORD = "discord"
-        const val DISCORD_APP_ID = "discord_app_id"
-        const val LAST_RECAP = "last_recap"
-        const val LAST_REMINDER = "last_reminder"
-        const val TOLD_UPDATE = "told_update"
-        const val UPDATE_AVAILABLE = "update_available"
-        const val UPDATE_CHECKED_AT = "update_checked_at"
-        const val LAST_NOTIFICATION = "last_notification"
-        const val ASKED_NOTIFICATIONS = "asked_for_notifications"
+    fun settingsSnapshot(): SettingsSnapshot {
+        if (!local) {
+            AppBridgeProvider.call(app, AppBridgeProvider.METHOD_PREF_SETTINGS_SNAPSHOT)?.let { bundle ->
+                return SettingsSnapshot(
+                    connected = bundle.getBoolean(TOKEN, false),
+                    user = bundle.getString(USER),
+                    backgroundPlayback = bundle.getBoolean(BACKGROUND, true),
+                    notifications = bundle.getBoolean(NOTIFICATIONS, true),
+                    downloadsWifiOnly = bundle.getBoolean(WIFI_ONLY, false),
+                    weeklyRecap = bundle.getBoolean(WEEKLY_RECAP, true),
+                    streakReminder = bundle.getBoolean(STREAK_REMINDER, false),
+                    updateNotice = bundle.getBoolean(UPDATE_NOTICE, true),
+                    updateAvailable = bundle.getString(UPDATE_AVAILABLE),
+                    discord = bundle.getBoolean(DISCORD, false),
+                    discordAppId = bundle.getString(DISCORD_APP_ID),
+                )
+            }
+        }
+        return SettingsSnapshot(
+            connected = token != null,
+            user = user,
+            backgroundPlayback = backgroundPlayback,
+            notifications = notifications,
+            downloadsWifiOnly = downloadsWifiOnly,
+            weeklyRecap = weeklyRecap,
+            streakReminder = streakReminder,
+            updateNotice = updateNotice,
+            updateAvailable = updateAvailable,
+            discord = discord,
+            discordAppId = discordAppId,
+        )
+    }
+
+    companion object {
+        internal const val SERVER = "server"
+        internal const val TOKEN = "token"
+        internal const val USER = "user"
+        private const val ASKED = "asked_to_connect"
+        internal const val NOTIFICATIONS = "notifications"
+        internal const val BACKGROUND = "background_playback"
+        private const val AUTOPLAY = "autoplay"
+        private const val SHUFFLE = "shuffle"
+        private const val VOLUME = "volume"
+        private const val EQUALIZER = "equalizer"
+        internal const val WIFI_ONLY = "downloads_wifi_only"
+        private const val LOCAL_FOLDERS = "local_folders"
+        private const val DEVICE_ID = "device_id"
+        internal const val WEEKLY_RECAP = "weekly_recap"
+        internal const val STREAK_REMINDER = "streak_reminder"
+        internal const val UPDATE_NOTICE = "update_notice"
+        internal const val DISCORD = "discord"
+        internal const val DISCORD_APP_ID = "discord_app_id"
+        private const val LAST_RECAP = "last_recap"
+        private const val LAST_REMINDER = "last_reminder"
+        private const val TOLD_UPDATE = "told_update"
+        internal const val UPDATE_AVAILABLE = "update_available"
+        private const val UPDATE_CHECKED_AT = "update_checked_at"
+        private const val LAST_NOTIFICATION = "last_notification"
+        private const val ASKED_NOTIFICATIONS = "asked_for_notifications"
     }
 }

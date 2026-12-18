@@ -1,6 +1,7 @@
 package io.github.novakr12.soundscape
 
 import android.content.Context
+import android.content.res.Configuration
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.edit
 
@@ -23,6 +24,14 @@ object AppTheme {
         DARK -> AppCompatDelegate.MODE_NIGHT_YES
         else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
     }
+
+    fun isDarkFor(choice: String?, uiMode: Int): Boolean = when (normalize(choice)) {
+        DARK -> true
+        LIGHT -> false
+        else -> (uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    fun isDark(context: Context): Boolean = isDarkFor(saved(context), context.resources.configuration.uiMode)
 
     fun saved(context: Context): String {
         val raw = context.applicationContext

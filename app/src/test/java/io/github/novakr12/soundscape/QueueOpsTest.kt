@@ -100,4 +100,31 @@ class QueueOpsTest {
         assertFalse(unreachable.getBoolean("ok"))
         assertEquals("Could not reach Soundscape.", unreachable.getString("error"))
     }
+
+    @Test
+    fun stagesConsumesAndValidatesPlayTrackHandoffFiles() {
+        val dir = Files.createTempDirectory("soundscape-handoff-test").toFile()
+        try {
+            val payload = """[{"trackId":"t1","title":"Song","artist":"Band","level":1.0}]"""
+            val stagedName = QueueOps.stagePlayTracks(dir, payload)!!
+            assertTrue(stagedName.startsWith(QueueOps.PLAY_HANDOFF_PREFIX))
+            assertTrue(java.io.File(dir, stagedName).isFile)
+
+            assertEquals(payload, QueueOps.consumeStagedTracks(dir, stagedName))
+            assertFalse(java.io.File(dir, stagedName).exists())
+            assertNull(QueueOps.consumeStagedTracks(dir, stagedName))
+
+            val outside = Files.createTempFile("secret", ".json").toFile()
+            try {
+                assertNull(QueueOps.consumeStagedTracks(dir, "../${outside.name}"))
+                assertNull(QueueOps.consumeStagedTracks(dir, "foo/bar.json"))
+                assertNull(QueueOps.consumeStagedTracks(dir, "player-queue.json"))
+                assertTrue(outside.exists())
+            } finally {
+                outside.delete()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

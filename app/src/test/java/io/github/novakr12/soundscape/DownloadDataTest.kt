@@ -61,4 +61,13 @@ class DownloadDataTest {
         assertEquals("12 songs · 84 MB", DownloadData.summary(12, 84_000_000))
         assertEquals("300 songs · 2.4 GB", DownloadData.summary(300, 2_400_000_000))
     }
+
+    @Test
+    fun onlyAttachesTokenForConfiguredServerOrigin() {
+        val server = "https://music.example.com:8443/library"
+        assertTrue(Downloads.shouldAttachToken("https://music.example.com:8443/api/listen/t1", server))
+        assertFalse(Downloads.shouldAttachToken("https://evil.example.com/api/listen/t1", server))
+        assertFalse(Downloads.shouldAttachToken("http://music.example.com:8443/api/listen/t1", server))
+        assertFalse(Downloads.shouldAttachToken("https://music.example.com:8443/api/listen/t1", null))
+    }
 }

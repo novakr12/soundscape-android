@@ -90,5 +90,5 @@ object Car {
     fun trackFrom(json: String?): BridgeTrack? = trackFrom(runCatching { JSONObject(json ?: return null) }.getOrNull())
 
     private fun trackFrom(item: JSONObject?): BridgeTrack? =
-        TrackJson.decode(item, requireTitle = true, requireArtist = true, trim = true)
+        TrackJson.decode(item, requireTitle = true, requireArtist = false, trim = true)
 }

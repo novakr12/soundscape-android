@@ -69,6 +69,22 @@ class AppBridgeProvider : ContentProvider() {
                 Settings(app).forgetConnection()
                 Bundle()
             }
+            METHOD_PREF_SETTINGS_SNAPSHOT -> {
+                val snap = Settings(app).settingsSnapshot()
+                Bundle().apply {
+                    putBoolean(Settings.TOKEN, snap.connected)
+                    putString(Settings.USER, snap.user)
+                    putBoolean(Settings.BACKGROUND, snap.backgroundPlayback)
+                    putBoolean(Settings.NOTIFICATIONS, snap.notifications)
+                    putBoolean(Settings.WIFI_ONLY, snap.downloadsWifiOnly)
+                    putBoolean(Settings.WEEKLY_RECAP, snap.weeklyRecap)
+                    putBoolean(Settings.STREAK_REMINDER, snap.streakReminder)
+                    putBoolean(Settings.UPDATE_NOTICE, snap.updateNotice)
+                    putString(Settings.UPDATE_AVAILABLE, snap.updateAvailable)
+                    putBoolean(Settings.DISCORD, snap.discord)
+                    putString(Settings.DISCORD_APP_ID, snap.discordAppId)
+                }
+            }
 
             METHOD_DOWNLOADS_ADD -> {
                 val server = extras?.getString(KEY_SERVER) ?: return Bundle()
@@ -104,10 +120,11 @@ class AppBridgeProvider : ContentProvider() {
                     }
                 }
                 val (states, latest) = onDownloadsReady(app) { Downloads.statesWithVersion(app) } ?: return null
+                val json = PlaybackCodecs.encodeStringMap(states)
                 Bundle().apply {
                     putBoolean(KEY_UNCHANGED, false)
                     putLong(KEY_VERSION, latest)
-                    putString(KEY_JSON, PlaybackCodecs.encodeStringMap(states))
+                    putPossiblyStagedJson(app, this, json)
                 }
             }
             METHOD_DOWNLOADS_SUMMARY -> {
@@ -136,15 +153,16 @@ class AppBridgeProvider : ContentProvider() {
                     }
                 }
                 val (items, latest) = onDownloadsReady(app) { Downloads.storedWithVersion(app) } ?: return null
+                val json = PlaybackCodecs.encodeStoredList(items)
                 Bundle().apply {
                     putBoolean(KEY_UNCHANGED, false)
                     putLong(KEY_VERSION, latest)
-                    putString(KEY_JSON, PlaybackCodecs.encodeStoredList(items))
+                    putPossiblyStagedJson(app, this, json)
                 }
             }
 
             METHOD_OFFLINE_PLAYS_SEND -> {
-                OfflinePlays.send(app)
+                Pools.io.execute { OfflinePlays.send(app) }
                 Bundle()
             }
 
@@ -158,7 +176,8 @@ class AppBridgeProvider : ContentProvider() {
                 }
             }
             METHOD_PLAYBACK_STOP_NATIVE -> {
-                main.post { Playback.service?.stopNative() }
+                val saveQueue = extras?.getBoolean(KEY_SAVE_QUEUE, true) ?: true
+                main.post { Playback.service?.stopNative(saveQueue = saveQueue) }
                 Bundle()
             }
             METHOD_PLAYBACK_CLEAR_LIBRARY -> {
@@ -190,6 +209,17 @@ class AppBridgeProvider : ContentProvider() {
 
             else -> null
         }
+    }
+
+    private fun putPossiblyStagedJson(app: Context, bundle: Bundle, json: String) {
+        if (json.toByteArray(Charsets.UTF_8).size > QueueOps.INLINE_TRACKS_LIMIT_BYTES) {
+            val staged = QueueOps.stageText(app.filesDir, QueueOps.DOWNLOADS_HANDOFF_PREFIX, json)
+            if (staged != null) {
+                bundle.putString(KEY_JSON_FILE, staged)
+                return
+            }
+        }
+        bundle.putString(KEY_JSON, json)
     }
 
     private fun <T> onDownloadsReady(app: Context, work: () -> T): T? {
@@ -243,6 +273,7 @@ class AppBridgeProvider : ContentProvider() {
         const val METHOD_PREF_PUT_LONG = "pref.put_long"
         const val METHOD_PREF_DEVICE_ID = "pref.device_id"
         const val METHOD_PREF_FORGET_CONNECTION = "pref.forget_connection"
+        const val METHOD_PREF_SETTINGS_SNAPSHOT = "pref.settings_snapshot"
 
         const val METHOD_DOWNLOADS_ADD = "downloads.add"
         const val METHOD_DOWNLOADS_REMOVE = "downloads.remove"
@@ -274,11 +305,13 @@ class AppBridgeProvider : ContentProvider() {
         const val KEY_VERSION = "version"
         const val KEY_UNCHANGED = "unchanged"
         const val KEY_JSON = "json"
+        const val KEY_JSON_FILE = "json_file"
         const val KEY_SUMMARY = "summary"
         const val KEY_RUNNING = "running"
         const val KEY_PLAYING_NATIVELY = "playing_natively"
         const val KEY_PLAYING_FOR_PAGE = "playing_for_page"
         const val KEY_HANDING_BACK = "handing_back"
+        const val KEY_SAVE_QUEUE = "save_queue"
 
         private const val MAIN_WAIT_SECONDS = 5L
 
@@ -299,8 +332,12 @@ class AppBridgeProvider : ContentProvider() {
             )
         }
 
-        fun stopNative(context: Context) {
-            call(context, METHOD_PLAYBACK_STOP_NATIVE)
+        fun stopNative(context: Context, saveQueue: Boolean = true) {
+            call(
+                context,
+                METHOD_PLAYBACK_STOP_NATIVE,
+                extras = Bundle().apply { putBoolean(KEY_SAVE_QUEUE, saveQueue) },
+            )
         }
 
         fun clearLibrary(context: Context) {

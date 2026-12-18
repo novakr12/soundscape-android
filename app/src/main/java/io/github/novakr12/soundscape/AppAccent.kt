@@ -1,12 +1,12 @@
 package io.github.novakr12.soundscape
 
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
-import android.net.Uri
 import androidx.core.content.edit
+import androidx.core.graphics.scale
+import androidx.core.net.toUri
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -121,8 +121,7 @@ object AppAccent {
     fun applyCoverColor(context: Context, color: String?): Int {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val fallback = prefs.getString(KEY_FALLBACK, DEFAULT)
-        val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
+        val dark = AppTheme.isDark(context)
         val themed = resolveForTheme(color, dark)
         val next = if (prefs.getBoolean(KEY_FROM_COVER, false) && themed != null) {
             themed
@@ -138,7 +137,7 @@ object AppAccent {
     fun extractFromMediaUri(context: Context, uriString: String): String? {
         val retriever = MediaMetadataRetriever()
         val art = try {
-            retriever.setDataSource(context, Uri.parse(uriString))
+            retriever.setDataSource(context, uriString.toUri())
             retriever.embeddedPicture
         } catch (_: Exception) {
             null
@@ -163,7 +162,7 @@ object AppAccent {
         }
         val decoded = BitmapFactory.decodeByteArray(art, 0, art.size, decodeOpts) ?: return null
         val sampled = if (decoded.width > SAMPLE_SIZE || decoded.height > SAMPLE_SIZE) {
-            Bitmap.createScaledBitmap(decoded, SAMPLE_SIZE, SAMPLE_SIZE, true)
+            decoded.scale(SAMPLE_SIZE, SAMPLE_SIZE, true)
         } else {
             decoded
         }

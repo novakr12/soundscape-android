@@ -30,11 +30,15 @@ internal class PageBridge(
     private var listening: String? = null
     private var settingsShown: Pair<String, String>? = null
     private var downloadsShown: Pair<String, String>? = null
+    private var downloadsVersion = -1L
+    private var downloadsPage: String? = null
     private var deviceScript: ScriptHandler? = null
 
     fun resetShown() {
         settingsShown = null
         downloadsShown = null
+        downloadsVersion = -1L
+        downloadsPage = null
     }
 
     fun followVisible(web: WebView, server: String, currentPageUrl: String?) {
@@ -151,7 +155,17 @@ internal class PageBridge(
                     "remove" -> Downloads.remove(activity, request.trackIds)
                 }
             }
-            val push = DownloadData.push(BuildConfig.VERSION_NAME, Downloads.states(activity))
+            val states = if (ask.requests.isEmpty() && downloadsPage == ask.page && downloadsVersion >= 0L) {
+                val updated = Downloads.statesIfChanged(activity, downloadsVersion) ?: return@evaluateJavascript
+                downloadsVersion = updated.second
+                updated.first
+            } else {
+                val (fresh, latest) = Downloads.statesWithVersion(activity)
+                downloadsVersion = latest
+                downloadsPage = ask.page
+                fresh
+            }
+            val push = DownloadData.push(BuildConfig.VERSION_NAME, states)
             if (ask.requests.isEmpty() && downloadsShown == ask.page to push) return@evaluateJavascript
             downloadsShown = ask.page to push
             web.evaluateJavascript(push, null)

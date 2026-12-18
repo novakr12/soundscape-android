@@ -6,6 +6,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.SessionCommand
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 object PlaybackCodecs {
     fun encodePageState(state: PageState): String {
@@ -142,6 +143,7 @@ object PlaybackBridge {
     const val KEY_COMMAND_JSON = "command_json"
     const val KEY_REPORT_JSON = "report_json"
     const val KEY_TRACKS_JSON = "tracks_json"
+    const val KEY_TRACKS_FILE = "tracks_file"
     const val KEY_INDEX = "index"
     const val KEY_HAND_BACK_JSON = "hand_back_json"
     const val KEY_SCRIPT = "script"
@@ -163,6 +165,23 @@ object PlaybackBridge {
     val CMD_HAND_BACK_FINISH = SessionCommand(ACTION_HAND_BACK_FINISH, Bundle.EMPTY)
     val CMD_WATCH_SPECTRUM = SessionCommand(ACTION_WATCH_SPECTRUM, Bundle.EMPTY)
     val CMD_SAVE_QUEUE = SessionCommand(ACTION_SAVE_QUEUE, Bundle.EMPTY)
+
+    fun buildPlayDownloadsBundle(filesDir: File, tracks: List<BridgeTrack>, index: Int): Bundle {
+        val encoded = PlaybackCodecs.encodeTracks(tracks)
+        val fileName = if (encoded.toByteArray(Charsets.UTF_8).size > QueueOps.INLINE_TRACKS_LIMIT_BYTES) {
+            QueueOps.stagePlayTracks(filesDir, encoded)
+        } else {
+            null
+        }
+        return Bundle().apply {
+            if (fileName != null) {
+                putString(KEY_TRACKS_FILE, fileName)
+            } else {
+                putString(KEY_TRACKS_JSON, encoded)
+            }
+            putInt(KEY_INDEX, index)
+        }
+    }
 
     val ALL_COMMANDS: List<SessionCommand> = listOf(
         CMD_SHOW_PAGE,

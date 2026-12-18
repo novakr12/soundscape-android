@@ -55,6 +55,8 @@
     <string name="local_play">Play</string>
     <string name="local_play_all">Play all</string>
     <string name="local_folder_tracks" tools:ignore="PluralsCandidate">%1$d songs</string>
+    <string name="local_meta_pair">%1$s · %2$s</string>
+    <string name="local_meta_triple">%1$s · %2$s · %3$s</string>
     <string name="car_local">Local files</string>
     <string name="downloads_connect_first">Connect the app first (Settings → This app), then download.</string>
     <string name="playing_on">Playing on %1$s</string>

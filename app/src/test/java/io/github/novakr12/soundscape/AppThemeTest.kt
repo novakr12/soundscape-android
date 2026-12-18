@@ -1,7 +1,10 @@
 package io.github.novakr12.soundscape
 
+import android.content.res.Configuration
 import androidx.appcompat.app.AppCompatDelegate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppThemeTest {
@@ -23,5 +26,13 @@ class AppThemeTest {
         assertEquals(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM, AppTheme.nightMode("system"))
         assertEquals(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM, AppTheme.nightMode(null))
         assertEquals(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM, AppTheme.nightMode("other"))
+    }
+
+    @Test
+    fun resolvesDarkModeRespectingExplicitThemeOverride() {
+        assertTrue(AppTheme.isDarkFor("dark", Configuration.UI_MODE_NIGHT_NO))
+        assertFalse(AppTheme.isDarkFor("light", Configuration.UI_MODE_NIGHT_YES))
+        assertTrue(AppTheme.isDarkFor("system", Configuration.UI_MODE_NIGHT_YES))
+        assertFalse(AppTheme.isDarkFor("system", Configuration.UI_MODE_NIGHT_NO))
     }
 }

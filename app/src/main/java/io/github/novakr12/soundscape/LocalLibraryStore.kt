@@ -5,12 +5,12 @@ import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.core.net.toUri
 import java.io.File
 import java.util.Locale
 
 object LocalLibraryStore {
     private const val CACHE_FILE = "local_library.json"
-    private const val CACHE_TEMP = "local_library.json.tmp"
     private val lock = Any()
 
     private fun cacheFile(context: Context): File = File(context.applicationContext.filesDir, CACHE_FILE)
@@ -36,7 +36,7 @@ object LocalLibraryStore {
         val app = context.applicationContext
         runCatching {
             app.contentResolver.releasePersistableUriPermission(
-                Uri.parse(folderUri),
+                folderUri.toUri(),
                 Intent.FLAG_GRANT_READ_URI_PERMISSION,
             )
         }
@@ -98,7 +98,7 @@ object LocalLibraryStore {
         seenTrackIds: MutableSet<String>,
         out: MutableList<LocalEntry>,
     ) {
-        val treeUri = runCatching { Uri.parse(folder.uri) }.getOrNull() ?: return
+        val treeUri = runCatching { folder.uri.toUri() }.getOrNull() ?: return
         val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return
         val queue = ArrayDeque<String>()
         val visitedDirs = HashSet<String>()
@@ -201,14 +201,16 @@ object LocalLibraryStore {
 
     private fun writeCache(context: Context, entries: List<LocalEntry>) = synchronized(lock) {
         val target = cacheFile(context)
-        val temp = File(target.parentFile, CACHE_TEMP)
+        val temp = File(target.parentFile, "$CACHE_FILE.${System.nanoTime()}.tmp")
         val encoded = LocalLibrary.encodeEntries(entries)
         runCatching {
             temp.writeText(encoded)
             if (!temp.renameTo(target)) {
-                target.writeText(encoded)
+                temp.copyTo(target, overwrite = true)
                 temp.delete()
             }
+        }.onFailure {
+            runCatching { temp.delete() }
         }
     }
 }

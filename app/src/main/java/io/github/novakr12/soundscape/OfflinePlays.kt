@@ -69,17 +69,21 @@ object OfflinePlays {
 
     private fun writeLocked(context: Context, plays: List<OfflinePlay>) {
         val target = file(context)
-        val temp = File(target.parentFile, "$FILE.tmp")
+        val temp = File(target.parentFile, "$FILE.${System.nanoTime()}.tmp")
         if (plays.isEmpty()) {
-            temp.delete()
-            target.delete()
+            runCatching { temp.delete() }
+            runCatching { target.delete() }
             return
         }
-        val encoded = encode(plays)
-        temp.writeText(encoded)
-        if (!temp.renameTo(target)) {
-            target.writeText(encoded)
-            temp.delete()
+        runCatching {
+            val encoded = encode(plays)
+            temp.writeText(encoded)
+            if (!temp.renameTo(target)) {
+                target.writeText(encoded)
+                temp.delete()
+            }
+        }.onFailure {
+            runCatching { temp.delete() }
         }
     }
 

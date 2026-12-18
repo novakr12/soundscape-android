@@ -29,4 +29,15 @@ class ShuffleTest {
         moves.forEach { (from, to) -> applied.add(to, applied.removeAt(from)) }
         assertEquals(listOf("a", "b", "e", "c", "d"), applied)
     }
+
+    @Test
+    fun restoresLargeQueueWithDuplicatesAndExtrasInLinearTime() {
+        val total = 5_000
+        val base = (0 until total).map { "t$it" } + "t10"
+        val shuffled = base.reversed() + "extra-added"
+        val restored = Shuffle.restored(base, shuffled)
+        assertEquals(total + 2, restored.size)
+        assertEquals(base, restored.subList(0, total + 1))
+        assertEquals("extra-added", restored.last())
+    }
 }

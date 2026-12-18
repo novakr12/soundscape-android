@@ -25,6 +25,8 @@ class RemoteLink(
 
     @Volatile
     private var connection: HttpURLConnection? = null
+
+    @Volatile
     private var listener: Thread? = null
 
     private val heartbeat = object : Runnable {
@@ -103,13 +105,7 @@ class RemoteLink(
 
     private fun stopOnUnauthorized() {
         if (!running) return
-        running = false
-        main.removeCallbacksAndMessages(null)
-        val active = connection
-        connection = null
-        listener?.interrupt()
-        if (active != null) disconnectOffMain(active)
-        posts.shutdown()
+        stop()
     }
 
     private fun disconnectOffMain(active: HttpURLConnection) {
@@ -149,6 +145,10 @@ class RemoteLink(
                     accept = "text/event-stream",
                 )
                 connection = live
+                if (!running) {
+                    disconnectOffMain(live)
+                    return
+                }
                 try {
                     val status = live.responseCode
                     if (status == 401) {

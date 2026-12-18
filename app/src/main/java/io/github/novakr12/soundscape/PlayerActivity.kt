@@ -216,6 +216,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         val known = intent.action == ACTION_OPEN ||
             intent.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH
         if (known && ::web.isInitialized && !webDestroyed) {
@@ -248,10 +249,11 @@ class PlayerActivity : AppCompatActivity() {
         val now = Settings(this).server
         if (now != null && now != server) {
             server = now
+            trouble.visibility = View.GONE
             serviceClient.resetState()
             pageBridge.resetShown()
             if (immersiveFullscreen) setFullscreen(false)
-            AppBridgeProvider.stopNative(this)
+            AppBridgeProvider.stopNative(this, saveQueue = false)
             AppBridgeProvider.clearSavedQueue(this)
             AppBridgeProvider.clearLibrary(this)
             pageBridge.nameThisDevice(web, server)
@@ -347,7 +349,7 @@ class PlayerActivity : AppCompatActivity() {
         settings.askedToConnect = true
         serviceClient.resetState()
         if (immersiveFullscreen) setFullscreen(false)
-        AppBridgeProvider.stopNative(this)
+        AppBridgeProvider.stopNative(this, saveQueue = false)
         AppBridgeProvider.clearSavedQueue(this)
         AppBridgeProvider.clearLibrary(this)
         AppBridgeProvider.refreshDiscord(this)

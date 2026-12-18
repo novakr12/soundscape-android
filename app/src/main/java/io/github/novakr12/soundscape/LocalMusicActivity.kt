@@ -2,7 +2,6 @@ package io.github.novakr12.soundscape
 
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
-import android.content.res.Configuration
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
@@ -13,12 +12,10 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,10 +27,21 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.DividerItemDecoration
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.ListAdapter
+import androidx.recyclerview.widget.RecyclerView
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.Locale
 
 class LocalMusicActivity : AppCompatActivity() {
+    private sealed class LocalRow {
+        data class Song(val entry: LocalEntry, val accent: Int) : LocalRow()
+        data class Album(val album: LocalAlbum, val accent: Int) : LocalRow()
+        data class Folder(val folder: LocalFolder, val trackCount: Int, val accent: Int) : LocalRow()
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -42,6 +50,7 @@ class LocalMusicActivity : AppCompatActivity() {
     private var folders: List<LocalFolder> = emptyList()
     private var allEntries: List<LocalEntry> = emptyList()
     private var filteredEntries: List<LocalEntry> = emptyList()
+    private var entriesByFolder: Map<String, List<LocalEntry>> = emptyMap()
     private var albumGroups: List<LocalAlbum> = emptyList()
     private var groupMode: LocalGroupMode = LocalGroupMode.SONGS
     private var searchQuery: String = ""
@@ -57,18 +66,30 @@ class LocalMusicActivity : AppCompatActivity() {
     private lateinit var albumsTabButton: Button
     private lateinit var foldersTabButton: Button
     private lateinit var searchInput: EditText
-    private lateinit var listView: ListView
+    private lateinit var recyclerView: RecyclerView
     private val adapter = LocalListAdapter()
 
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) return@registerForActivityResult
-        folders = LocalLibraryStore.addFolder(this, uri)
-        updateHeader()
-        triggerScan()
+        val ctx = applicationContext
+        Pools.io.execute {
+            val updated = LocalLibraryStore.addFolder(ctx, uri)
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                folders = updated
+                updateHeader()
+                triggerScan()
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            val savedMode = savedInstanceState.getString(STATE_GROUP_MODE)
+            groupMode = LocalGroupMode.entries.firstOrNull { it.name == savedMode } ?: LocalGroupMode.SONGS
+            searchQuery = savedInstanceState.getString(STATE_SEARCH_QUERY).orEmpty()
+        }
         matchBarsToTheme()
 
         val root = LinearLayout(this).apply {
@@ -79,7 +100,11 @@ class LocalMusicActivity : AppCompatActivity() {
         val topPad = dp(16)
         val bottomPad = dp(16)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime(),
+            )
             view.updatePadding(
                 left = sidePad + bars.left,
                 top = topPad + bars.top,
@@ -124,12 +149,15 @@ class LocalMusicActivity : AppCompatActivity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             isSingleLine = true
             setPadding(dp(4), dp(8), dp(4), dp(10))
+            if (searchQuery.isNotEmpty()) setText(searchQuery)
             addTextChangedListener(
                 object : TextWatcher {
                     override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                     override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
                     override fun afterTextChanged(s: Editable?) {
-                        searchQuery = s?.toString().orEmpty()
+                        val next = s?.toString().orEmpty()
+                        if (next == searchQuery) return
+                        searchQuery = next
                         rebuildVisibleList()
                     }
                 },
@@ -151,10 +179,11 @@ class LocalMusicActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(32), dp(16), dp(32))
         }
-        listView = ListView(this).apply {
+        recyclerView = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@LocalMusicActivity)
+            addItemDecoration(DividerItemDecoration(this@LocalMusicActivity, LinearLayoutManager.VERTICAL))
+            itemAnimator = null
             adapter = this@LocalMusicActivity.adapter
-            dividerHeight = 1
-            emptyView = this@LocalMusicActivity.emptyView
         }
 
         root.addView(titleView)
@@ -164,7 +193,7 @@ class LocalMusicActivity : AppCompatActivity() {
         root.addView(searchInput)
         root.addView(tabsRow)
         root.addView(
-            listView,
+            recyclerView,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
         )
         root.addView(
@@ -176,15 +205,31 @@ class LocalMusicActivity : AppCompatActivity() {
         reloadFromStore(scanIfNeeded = true)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(STATE_GROUP_MODE, groupMode.name)
+        outState.putString(STATE_SEARCH_QUERY, searchQuery)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onStart() {
         super.onStart()
         val future = MediaController.Builder(
             this,
             SessionToken(this, ComponentName(this, PlaybackService::class.java)),
+        ).setListener(
+            object : MediaController.Listener {
+                override fun onDisconnected(disconnected: MediaController) {
+                    if (controller === disconnected) {
+                        controller = null
+                    }
+                }
+            },
         ).buildAsync()
         controllerFuture = future
         future.addListener({
+            if (controllerFuture !== future || isFinishing || isDestroyed) return@addListener
             val attached = runCatching { future.get() }.getOrNull() ?: return@addListener
+            if (!attached.isConnected) return@addListener
             controller = attached
             val queued = pendingPlay
             if (queued != null) {
@@ -197,7 +242,7 @@ class LocalMusicActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updateHeader()
-        adapter.notifyDataSetChanged()
+        submitRows()
     }
 
     override fun onStop() {
@@ -207,9 +252,9 @@ class LocalMusicActivity : AppCompatActivity() {
         super.onStop()
     }
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        matchBarsToTheme()
+    override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     private fun openFolderPicker() {
@@ -221,11 +266,19 @@ class LocalMusicActivity : AppCompatActivity() {
     }
 
     private fun reloadFromStore(scanIfNeeded: Boolean) {
-        folders = LocalLibraryStore.folders(this)
-        allEntries = LocalLibraryStore.loadCached(this)
-        rebuildVisibleList()
-        if (scanIfNeeded && folders.isNotEmpty() && allEntries.isEmpty()) {
-            triggerScan()
+        val ctx = applicationContext
+        Pools.io.execute {
+            val loadedFolders = LocalLibraryStore.folders(ctx)
+            val loadedEntries = LocalLibraryStore.loadCached(ctx)
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                folders = loadedFolders
+                allEntries = loadedEntries
+                rebuildVisibleList()
+                if (scanIfNeeded && folders.isNotEmpty() && allEntries.isEmpty()) {
+                    triggerScan()
+                }
+            }
         }
     }
 
@@ -253,14 +306,35 @@ class LocalMusicActivity : AppCompatActivity() {
     private fun selectMode(mode: LocalGroupMode) {
         if (groupMode == mode) return
         groupMode = mode
-        rebuildVisibleList()
+        updateHeader()
+        submitRows()
     }
 
     private fun rebuildVisibleList() {
         filteredEntries = LocalLibrary.filterEntries(allEntries, searchQuery)
+        entriesByFolder = filteredEntries.groupBy { it.folderUri }
         albumGroups = LocalLibrary.groupAlbums(filteredEntries)
         updateHeader()
-        adapter.notifyDataSetChanged()
+        submitRows()
+    }
+
+    private fun submitRows() {
+        val accent = AppAccent.currentColor(this)
+        val rows: List<LocalRow> = when (groupMode) {
+            LocalGroupMode.SONGS -> filteredEntries.map { entry ->
+                LocalRow.Song(entry, accent)
+            }
+            LocalGroupMode.ALBUMS -> albumGroups.map { album ->
+                LocalRow.Album(album, accent)
+            }
+            LocalGroupMode.FOLDERS -> folders.map { folder ->
+                LocalRow.Folder(folder, entriesByFolder[folder.uri]?.size ?: 0, accent)
+            }
+        }
+        val empty = rows.isEmpty()
+        recyclerView.visibility = if (empty) View.GONE else View.VISIBLE
+        emptyView.visibility = if (empty) View.VISIBLE else View.GONE
+        adapter.submitList(rows)
     }
 
     private fun updateHeader() {
@@ -321,7 +395,7 @@ class LocalMusicActivity : AppCompatActivity() {
             main.post {
                 if (isFinishing || isDestroyed) return@post
                 updateHeader()
-                adapter.notifyDataSetChanged()
+                submitRows()
             }
         }
     }
@@ -329,10 +403,7 @@ class LocalMusicActivity : AppCompatActivity() {
     private fun sendPlayLocal(target: MediaController, tracks: List<BridgeTrack>, at: Int) {
         target.sendCustomCommand(
             PlaybackBridge.CMD_PLAY_DOWNLOADS,
-            Bundle().apply {
-                putString(PlaybackBridge.KEY_TRACKS_JSON, PlaybackCodecs.encodeTracks(tracks))
-                putInt(PlaybackBridge.KEY_INDEX, at)
-            },
+            PlaybackBridge.buildPlayDownloadsBundle(filesDir, tracks, at),
         )
     }
 
@@ -355,9 +426,17 @@ class LocalMusicActivity : AppCompatActivity() {
             .setTitle(folder.name)
             .setMessage(folder.uri)
             .setPositiveButton(R.string.local_remove_folder) { _, _ ->
-                folders = LocalLibraryStore.removeFolder(this, folder.uri)
-                allEntries = LocalLibraryStore.loadCached(this)
-                rebuildVisibleList()
+                val ctx = applicationContext
+                Pools.io.execute {
+                    val updatedFolders = LocalLibraryStore.removeFolder(ctx, folder.uri)
+                    val updatedEntries = LocalLibraryStore.loadCached(ctx)
+                    main.post {
+                        if (isFinishing || isDestroyed) return@post
+                        folders = updatedFolders
+                        allEntries = updatedEntries
+                        rebuildVisibleList()
+                    }
+                }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -435,94 +514,128 @@ class LocalMusicActivity : AppCompatActivity() {
         resources.displayMetrics,
     ).toInt()
 
-    private inner class LocalListAdapter : BaseAdapter() {
-        override fun getCount(): Int = when (groupMode) {
-            LocalGroupMode.SONGS -> filteredEntries.size
-            LocalGroupMode.ALBUMS -> albumGroups.size
-            LocalGroupMode.FOLDERS -> folders.size
+    private object LocalRowDiff : DiffUtil.ItemCallback<LocalRow>() {
+        override fun areItemsTheSame(oldItem: LocalRow, newItem: LocalRow): Boolean = when {
+            oldItem is LocalRow.Song && newItem is LocalRow.Song ->
+                oldItem.entry.track.trackId == newItem.entry.track.trackId
+            oldItem is LocalRow.Album && newItem is LocalRow.Album ->
+                oldItem.album.name == newItem.album.name && oldItem.album.artist == newItem.album.artist
+            oldItem is LocalRow.Folder && newItem is LocalRow.Folder ->
+                oldItem.folder.uri == newItem.folder.uri
+            else -> false
         }
 
-        override fun getItem(position: Int): Any = when (groupMode) {
-            LocalGroupMode.SONGS -> filteredEntries[position]
-            LocalGroupMode.ALBUMS -> albumGroups[position]
-            LocalGroupMode.FOLDERS -> folders[position]
-        }
+        override fun areContentsTheSame(oldItem: LocalRow, newItem: LocalRow): Boolean = oldItem == newItem
+    }
 
-        override fun getItemId(position: Int): Long = position.toLong()
+    private class LocalRowHolder(
+        val row: LinearLayout,
+        val titleView: TextView,
+        val subtitleView: TextView,
+        val actionButton: Button,
+    ) : RecyclerView.ViewHolder(row)
 
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val row = (convertView as? LinearLayout) ?: LinearLayout(this@LocalMusicActivity).apply {
+    private inner class LocalListAdapter : ListAdapter<LocalRow, LocalRowHolder>(LocalRowDiff) {
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): LocalRowHolder {
+            val row = LinearLayout(this@LocalMusicActivity).apply {
+                layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                )
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(12), 0, dp(12))
-                val textBox = LinearLayout(this@LocalMusicActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(text("", 16f, bold = true))
-                    addView(text("", 13f, muted = true))
-                }
-                val action = Button(
-                    this@LocalMusicActivity,
-                    null,
-                    android.R.attr.borderlessButtonStyle,
-                ).apply {
-                    isAllCaps = false
-                    setTextColor(AppAccent.currentColor(context))
-                }
-                addView(
-                    textBox,
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = dp(8)
-                    },
-                )
-                addView(action)
             }
+            val titleView = text("", 16f, bold = true)
+            val subtitleView = text("", 13f, muted = true)
+            val textBox = LinearLayout(this@LocalMusicActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(titleView)
+                addView(subtitleView)
+            }
+            val action = Button(
+                this@LocalMusicActivity,
+                null,
+                android.R.attr.borderlessButtonStyle,
+            ).apply {
+                isAllCaps = false
+            }
+            row.addView(
+                textBox,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(8)
+                },
+            )
+            row.addView(action)
+            return LocalRowHolder(row, titleView, subtitleView, action)
+        }
 
-            val textBox = row.getChildAt(0) as LinearLayout
-            val titleView = textBox.getChildAt(0) as TextView
-            val subtitleView = textBox.getChildAt(1) as TextView
-            val actionButton = row.getChildAt(1) as Button
-            actionButton.setTextColor(AppAccent.currentColor(this@LocalMusicActivity))
-
-            when (groupMode) {
-                LocalGroupMode.SONGS -> {
-                    val entry = filteredEntries[position]
-                    titleView.text = entry.track.title
+        override fun onBindViewHolder(holder: LocalRowHolder, position: Int) {
+            when (val item = getItem(position)) {
+                is LocalRow.Song -> {
+                    val entry = item.entry
+                    holder.actionButton.setTextColor(item.accent)
+                    holder.titleView.text = entry.track.title
                     val duration = formatDuration(entry.track.duration)
-                    val albumPart = entry.track.album?.let { " · $it" }.orEmpty()
-                    val durationPart = duration?.let { " · $it" }.orEmpty()
-                    subtitleView.text = "${entry.track.artist}$albumPart$durationPart"
-                    actionButton.visibility = View.GONE
-                    row.setOnClickListener {
-                        playTracks(filteredEntries.map { it.track }, position)
+                    val album = entry.track.album?.takeIf { it.isNotBlank() }
+                    holder.subtitleView.text = when {
+                        album != null && duration != null ->
+                            getString(R.string.local_meta_triple, entry.track.artist, album, duration)
+                        album != null ->
+                            getString(R.string.local_meta_pair, entry.track.artist, album)
+                        duration != null ->
+                            getString(R.string.local_meta_pair, entry.track.artist, duration)
+                        else -> entry.track.artist
+                    }
+                    holder.actionButton.visibility = View.GONE
+                    holder.actionButton.setOnClickListener(null)
+                    holder.row.setOnClickListener {
+                        val tracks = filteredEntries.map { it.track }
+                        val idx = tracks.indexOfFirst { it.trackId == entry.track.trackId }
+                        if (idx >= 0) {
+                            playTracks(tracks, idx)
+                        } else {
+                            playTracks(listOf(entry.track), 0)
+                        }
                     }
                 }
-                LocalGroupMode.ALBUMS -> {
-                    val album = albumGroups[position]
-                    titleView.text = album.name
-                    subtitleView.text = "${album.artist} · ${getString(R.string.local_folder_tracks, album.entries.size)}"
-                    actionButton.visibility = View.VISIBLE
-                    actionButton.text = getString(R.string.local_play)
-                    actionButton.setOnClickListener {
+                is LocalRow.Album -> {
+                    val album = item.album
+                    holder.actionButton.setTextColor(item.accent)
+                    holder.titleView.text = album.name
+                    holder.subtitleView.text = getString(
+                        R.string.local_meta_pair,
+                        album.artist,
+                        getString(R.string.local_folder_tracks, album.entries.size),
+                    )
+                    holder.actionButton.visibility = View.VISIBLE
+                    holder.actionButton.text = getString(R.string.local_play)
+                    holder.actionButton.setOnClickListener {
                         playTracks(album.entries.map { it.track }, 0)
                     }
-                    row.setOnClickListener { showAlbumDialog(album) }
+                    holder.row.setOnClickListener { showAlbumDialog(album) }
                 }
-                LocalGroupMode.FOLDERS -> {
-                    val folder = folders[position]
-                    val folderEntries = filteredEntries.filter { it.folderUri == folder.uri }
-                    titleView.text = folder.name
-                    subtitleView.text = getString(R.string.local_folder_tracks, folderEntries.size)
-                    actionButton.visibility = View.VISIBLE
-                    actionButton.text = getString(R.string.local_remove_folder)
-                    actionButton.setOnClickListener { confirmRemoveFolder(folder) }
-                    row.setOnClickListener {
-                        if (folderEntries.isNotEmpty()) {
-                            playTracks(folderEntries.map { it.track }, 0)
+                is LocalRow.Folder -> {
+                    val folder = item.folder
+                    holder.actionButton.setTextColor(item.accent)
+                    holder.titleView.text = folder.name
+                    holder.subtitleView.text = getString(R.string.local_folder_tracks, item.trackCount)
+                    holder.actionButton.visibility = View.VISIBLE
+                    holder.actionButton.text = getString(R.string.local_remove_folder)
+                    holder.actionButton.setOnClickListener { confirmRemoveFolder(folder) }
+                    holder.row.setOnClickListener {
+                        val entries = entriesByFolder[folder.uri].orEmpty()
+                        if (entries.isNotEmpty()) {
+                            playTracks(entries.map { it.track }, 0)
                         }
                     }
                 }
             }
-            return row
         }
+    }
+
+    private companion object {
+        const val STATE_GROUP_MODE = "group_mode"
+        const val STATE_SEARCH_QUERY = "search_query"
     }
 }

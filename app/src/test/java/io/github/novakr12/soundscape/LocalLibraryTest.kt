@@ -17,6 +17,7 @@ class LocalLibraryTest {
         val localTrack = LocalLibrary.buildTrack(uri, "song.flac", "Song", "Artist", "Album", 125_500L)
         assertEquals(uri, Bridge.streamAddress("https://music.example.com", localTrack))
         assertEquals(125.5, localTrack.duration!!, 0.001)
+        assertEquals(1.0, localTrack.level, 0.0001)
 
         val remoteTrack = BridgeTrack(
             trackId = "track-1",
@@ -106,6 +107,7 @@ class LocalLibraryTest {
             ),
         )
         assertEquals(entries, LocalLibrary.decodeEntries(LocalLibrary.encodeEntries(entries)))
+        assertEquals(1.0, LocalLibrary.decodeEntries(LocalLibrary.encodeEntries(entries)).first().track.level, 0.0001)
         assertEquals(1, LocalLibrary.filterEntries(entries, "podcasts").size)
         assertEquals(2, LocalLibrary.filterEntries(entries, "album one").size)
 
