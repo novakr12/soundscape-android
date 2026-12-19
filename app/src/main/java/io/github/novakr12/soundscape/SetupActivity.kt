@@ -13,11 +13,13 @@ import androidx.core.view.updatePadding
 
 class SetupActivity : AppCompatActivity() {
 
+    private lateinit var rootView: android.view.View
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_setup)
-        val root = findViewById<android.view.View>(R.id.setup_root)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+        rootView = findViewById(R.id.setup_root)
+        ViewCompat.setOnApplyWindowInsetsListener(rootView) { view, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
                     WindowInsetsCompat.Type.displayCutout() or
@@ -26,6 +28,7 @@ class SetupActivity : AppCompatActivity() {
             view.updatePadding(top = bars.top, bottom = bars.bottom, left = bars.left, right = bars.right)
             insets
         }
+        rootView.setBackgroundColor(AppAccent.currentPageColor(this))
         matchBarsToTheme()
         val address = findViewById<EditText>(R.id.server_address)
         val status = findViewById<TextView>(R.id.setup_status)
@@ -61,6 +64,12 @@ class SetupActivity : AppCompatActivity() {
             if (action == EditorInfo.IME_ACTION_GO) go()
             action == EditorInfo.IME_ACTION_GO
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        rootView.setBackgroundColor(AppAccent.currentPageColor(this))
+        matchBarsToTheme()
     }
 
     private fun check(server: String): String? = try {

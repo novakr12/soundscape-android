@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.graphics.scale
 import androidx.core.net.toUri
@@ -18,10 +19,13 @@ object AppAccent {
     const val MONOCHROME_DARK = "#c8c8d0"
     const val MONOCHROME_LIGHT = "#52525b"
 
+    data class SurfacePalette(val page: Int, val surface: Int, val text: Int, val muted: Int)
+
     private const val PREFS = "soundscape_ui"
     private const val KEY_ACCENT = "accent"
     private const val KEY_FALLBACK = "accent_fallback"
     private const val KEY_FROM_COVER = "accent_from_cover"
+    private const val KEY_TINTED = "accent_tinted"
     private const val SAMPLE_SIZE = 24
     private val HEX_COLOR = Regex("^#[0-9a-fA-F]{6}$")
 
@@ -90,18 +94,72 @@ object AppAccent {
         return "#%02x%02x%02x".format(red, green, blue)
     }
 
-    fun currentColor(context: Context): Int {
+    fun currentHex(context: Context): String {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val saved = prefs.getString(KEY_ACCENT, null) ?: prefs.getString(KEY_FALLBACK, null)
-        return parseColor(saved)
+        return normalize(prefs.getString(KEY_ACCENT, null) ?: prefs.getString(KEY_FALLBACK, null))
     }
+
+    fun currentColor(context: Context): Int = parseColor(currentHex(context))
 
     fun isFromCover(context: Context): Boolean =
         context.applicationContext
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_FROM_COVER, false)
 
-    fun applyFromPage(context: Context, accent: String?, fallback: String?, fromCover: Boolean?) {
+    fun isTinted(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_TINTED, false)
+
+    fun tintedSurfaces(accentHex: String?, dark: Boolean): SurfacePalette? {
+        if (!isValidHex(accentHex)) return null
+        val normalized = normalize(accentHex)
+        val rgb = normalized.substring(1).toInt(16)
+        val r = ((rgb ushr 16) and 0xFF) / 255.0
+        val g = ((rgb ushr 8) and 0xFF) / 255.0
+        val b = (rgb and 0xFF) / 255.0
+        val (h, s, _) = rgbToHsl(r, g, b)
+        if (s < 0.10) return null
+        fun pack(sat: Double, lightness: Double): Int {
+            val (cr, cg, cb) = hslToRgb(h, sat, lightness)
+            return 0xFF000000.toInt() or (cr shl 16) or (cg shl 8) or cb
+        }
+        return if (dark) {
+            SurfacePalette(
+                page = pack(min(s * 0.42, 0.30), 0.075),
+                surface = pack(min(s * 0.36, 0.26), 0.108),
+                text = pack(min(s * 0.14, 0.10), 0.94),
+                muted = pack(min(s * 0.18, 0.14), 0.66),
+            )
+        } else {
+            SurfacePalette(
+                page = pack(min(s * 0.45, 0.36), 0.965),
+                surface = pack(min(s * 0.40, 0.30), 0.935),
+                text = pack(min(s * 0.20, 0.16), 0.085),
+                muted = pack(min(s * 0.22, 0.18), 0.34),
+            )
+        }
+    }
+
+    fun currentSurfaces(context: Context): SurfacePalette? =
+        if (isTinted(context)) tintedSurfaces(currentHex(context), AppTheme.isDark(context)) else null
+
+    fun currentPageColor(context: Context): Int =
+        currentSurfaces(context)?.page ?: ContextCompat.getColor(context, R.color.page)
+
+    fun currentTextColor(context: Context): Int =
+        currentSurfaces(context)?.text ?: ContextCompat.getColor(context, R.color.text)
+
+    fun currentMutedColor(context: Context): Int =
+        currentSurfaces(context)?.muted ?: ContextCompat.getColor(context, R.color.muted)
+
+    fun applyFromPage(
+        context: Context,
+        accent: String?,
+        fallback: String?,
+        fromCover: Boolean?,
+        tinted: Boolean? = null,
+    ) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val normalizedAccent = accent?.takeIf { isValidHex(it) }?.lowercase()
         val normalizedFallback = fallback?.takeIf { isValidHex(it) }?.lowercase()
@@ -109,6 +167,7 @@ object AppAccent {
             if (normalizedAccent != null) putString(KEY_ACCENT, normalizedAccent)
             if (normalizedFallback != null) putString(KEY_FALLBACK, normalizedFallback)
             if (fromCover != null) putBoolean(KEY_FROM_COVER, fromCover)
+            if (tinted != null) putBoolean(KEY_TINTED, tinted)
         }
     }
 

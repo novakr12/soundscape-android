@@ -189,6 +189,7 @@ class PlayerActivity : AppCompatActivity() {
         })
         val settings = Settings(this)
         if (settings.token != null && settings.notifications) NoticeWorker.start(this)
+        if (settings.token != null) DownloadSyncWorker.refreshSchedule(this)
         val app = applicationContext
         onWorker {
             OfflinePlays.send(app)
@@ -345,6 +346,7 @@ class PlayerActivity : AppCompatActivity() {
             runCatching { Net.delete("$home/api/token", token = token) }
         }
         NoticeWorker.stop(this)
+        DownloadSyncWorker.stop(this)
         settings.forgetConnection()
         settings.askedToConnect = true
         serviceClient.resetState()
@@ -362,6 +364,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun startNotifications() {
         NoticeWorker.start(this)
         NoticeWorker.checkNow(this)
+        DownloadSyncWorker.refreshSchedule(this)
         val settings = Settings(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !NoticeWorker.allowed(this) &&
             !settings.askedForNotifications

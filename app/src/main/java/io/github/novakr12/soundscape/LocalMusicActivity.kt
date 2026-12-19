@@ -56,6 +56,9 @@ class LocalMusicActivity : AppCompatActivity() {
     private var searchQuery: String = ""
     private var scanning: Boolean = false
 
+    private lateinit var rootView: LinearLayout
+    private lateinit var titleView: TextView
+    private lateinit var howView: TextView
     private lateinit var summaryView: TextView
     private lateinit var emptyView: TextView
     private lateinit var addFolderButton: Button
@@ -92,14 +95,14 @@ class LocalMusicActivity : AppCompatActivity() {
         }
         matchBarsToTheme()
 
-        val root = LinearLayout(this).apply {
+        rootView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(ContextCompat.getColor(this@LocalMusicActivity, R.color.page))
+            setBackgroundColor(AppAccent.currentPageColor(this@LocalMusicActivity))
         }
         val sidePad = dp(20)
         val topPad = dp(16)
         val bottomPad = dp(16)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(rootView) { view, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
                     WindowInsetsCompat.Type.displayCutout() or
@@ -114,13 +117,13 @@ class LocalMusicActivity : AppCompatActivity() {
             insets
         }
 
-        val titleView = text(getString(R.string.local_title), 26f, bold = true).apply {
+        titleView = text(getString(R.string.local_title), 26f, bold = true).apply {
             setPadding(0, 0, 0, dp(4))
         }
         summaryView = text("", 14f, muted = true).apply {
             setPadding(0, 0, 0, dp(6))
         }
-        val howView = text(getString(R.string.local_how), 13f, muted = true).apply {
+        howView = text(getString(R.string.local_how), 13f, muted = true).apply {
             setPadding(0, 0, 0, dp(10))
         }
 
@@ -186,22 +189,23 @@ class LocalMusicActivity : AppCompatActivity() {
             adapter = this@LocalMusicActivity.adapter
         }
 
-        root.addView(titleView)
-        root.addView(summaryView)
-        root.addView(howView)
-        root.addView(actionsScroller)
-        root.addView(searchInput)
-        root.addView(tabsRow)
-        root.addView(
+        rootView.addView(titleView)
+        rootView.addView(summaryView)
+        rootView.addView(howView)
+        rootView.addView(actionsScroller)
+        rootView.addView(searchInput)
+        rootView.addView(tabsRow)
+        rootView.addView(
             recyclerView,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
         )
-        root.addView(
+        rootView.addView(
             emptyView,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
         )
 
-        setContentView(root)
+        setContentView(rootView)
+        applySurfaceColors()
         reloadFromStore(scanIfNeeded = true)
     }
 
@@ -241,8 +245,23 @@ class LocalMusicActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        applySurfaceColors()
         updateHeader()
         submitRows()
+    }
+
+    private fun applySurfaceColors() {
+        val page = AppAccent.currentPageColor(this)
+        val fg = AppAccent.currentTextColor(this)
+        val muted = AppAccent.currentMutedColor(this)
+        rootView.setBackgroundColor(page)
+        titleView.setTextColor(fg)
+        summaryView.setTextColor(muted)
+        howView.setTextColor(muted)
+        emptyView.setTextColor(muted)
+        searchInput.setTextColor(fg)
+        searchInput.setHintTextColor(muted)
+        matchBarsToTheme()
     }
 
     override fun onStop() {
@@ -361,7 +380,7 @@ class LocalMusicActivity : AppCompatActivity() {
     }
 
     private fun updateTabStyle(button: Button, selected: Boolean) {
-        val color = if (selected) AppAccent.currentColor(this) else ContextCompat.getColor(this, R.color.muted)
+        val color = if (selected) AppAccent.currentColor(this) else AppAccent.currentMutedColor(this)
         button.setTextColor(color)
         button.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
     }
@@ -394,6 +413,7 @@ class LocalMusicActivity : AppCompatActivity() {
             AppAccent.applyCoverColor(ctx, extracted)
             main.post {
                 if (isFinishing || isDestroyed) return@post
+                applySurfaceColors()
                 updateHeader()
                 submitRows()
             }
@@ -571,6 +591,8 @@ class LocalMusicActivity : AppCompatActivity() {
         }
 
         override fun onBindViewHolder(holder: LocalRowHolder, position: Int) {
+            holder.titleView.setTextColor(AppAccent.currentTextColor(this@LocalMusicActivity))
+            holder.subtitleView.setTextColor(AppAccent.currentMutedColor(this@LocalMusicActivity))
             when (val item = getItem(position)) {
                 is LocalRow.Song -> {
                     val entry = item.entry

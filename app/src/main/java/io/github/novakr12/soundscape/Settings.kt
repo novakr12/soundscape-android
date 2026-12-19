@@ -116,6 +116,18 @@ class Settings(context: Context) {
         get() = getBoolean(WIFI_ONLY, false)
         set(value) = putBoolean(WIFI_ONLY, value)
 
+    var autoSyncLoved: Boolean
+        get() = getBoolean(AUTO_SYNC_LOVED, false)
+        set(value) = putBoolean(AUTO_SYNC_LOVED, value)
+
+    var pinnedDownloads: List<PinnedTarget>
+        get() = PinnedSync.decode(getString(PINNED_DOWNLOADS))
+        set(value) = putString(PINNED_DOWNLOADS, PinnedSync.encode(value))
+
+    var lastDownloadSync: Long
+        get() = getLong(LAST_DOWNLOAD_SYNC, 0L)
+        set(value) = putLong(LAST_DOWNLOAD_SYNC, value)
+
     var localFolders: String?
         get() = getString(LOCAL_FOLDERS)
         set(value) = putString(LOCAL_FOLDERS, value)
@@ -303,6 +315,9 @@ class Settings(context: Context) {
         private const val VOLUME = "volume"
         private const val EQUALIZER = "equalizer"
         internal const val WIFI_ONLY = "downloads_wifi_only"
+        private const val AUTO_SYNC_LOVED = "auto_sync_loved"
+        private const val PINNED_DOWNLOADS = "pinned_downloads"
+        private const val LAST_DOWNLOAD_SYNC = "last_download_sync"
         private const val LOCAL_FOLDERS = "local_folders"
         private const val DEVICE_ID = "device_id"
         internal const val WEEKLY_RECAP = "weekly_recap"

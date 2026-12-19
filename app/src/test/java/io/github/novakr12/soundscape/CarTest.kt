@@ -47,6 +47,7 @@ class CarTest {
         assertNull(Car.readSongId("song|nowhere|1"))
         assertNull(Car.readSongId("album:road"))
         assertTrue(Car.isPlayableFolder("album:road"))
+        assertTrue(Car.isPlayableFolder("loved"))
         assertTrue(Car.isPlayableFolder("shuffle"))
         assertFalse(Car.isPlayableFolder("albums:added"))
     }
@@ -54,7 +55,9 @@ class CarTest {
     @Test
     fun asksTheServerForTheRightPlace() {
         assertEquals("https://music.example/api/app/library?node=album%3Aroad", Car.address("https://music.example", "album:road"))
+        assertEquals("https://music.example/api/app/library?node=loved", Car.address("https://music.example", Car.LOVED))
         assertEquals("https://music.example/api/app/library?search=daft%20punk", Car.address("https://music.example", Car.searchNode(" daft punk ")))
+        assertTrue(Car.isNode("loved"))
         assertTrue(Car.isNode("albums:played"))
         assertFalse(Car.isNode("albums:year"))
         assertFalse(Car.isNode("search:"))

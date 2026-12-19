@@ -35,10 +35,26 @@ import com.google.common.util.concurrent.ListenableFuture
 @OptIn(UnstableApi::class)
 class DownloadsActivity : AppCompatActivity() {
     private data class ItemKey(val trackId: String, val state: Int, val bytes: Long, val percent: Int)
-    private data class ViewKey(val summary: String?, val wifiOnly: Boolean, val items: List<ItemKey>)
+    private data class ViewKey(
+        val summary: String?,
+        val wifiOnly: Boolean,
+        val autoSyncLoved: Boolean,
+        val pinnedCount: Int,
+        val syncing: Boolean,
+        val syncStatus: String?,
+        val items: List<ItemKey>,
+    )
 
     private sealed class Row {
-        data class Header(val summary: String?, val wifiOnly: Boolean, val empty: Boolean) : Row()
+        data class Header(
+            val summary: String?,
+            val wifiOnly: Boolean,
+            val autoSyncLoved: Boolean,
+            val pinnedCount: Int,
+            val syncing: Boolean,
+            val syncStatus: String?,
+            val empty: Boolean,
+        ) : Row()
         data class GroupHeader(
             val groupKey: String,
             val album: String,
@@ -64,6 +80,8 @@ class DownloadsActivity : AppCompatActivity() {
     private var connectedController: MediaController? = null
     private var pendingPlay: Pair<List<BridgeTrack>, Int>? = null
     private var lastShown: ViewKey? = null
+    private var syncStatus: String? = null
+    private var syncing = false
     private val render = Runnable { show() }
     private val refresh: () -> Unit = {
         main.removeCallbacks(render)
@@ -80,6 +98,7 @@ class DownloadsActivity : AppCompatActivity() {
             layoutManager = LinearLayoutManager(this@DownloadsActivity)
             itemAnimator = null
             clipToPadding = false
+            setBackgroundColor(AppAccent.currentPageColor(this@DownloadsActivity))
             setPadding(padSide, padTop, padSide, padBottom)
             adapter = this@DownloadsActivity.adapter
         }
@@ -102,6 +121,8 @@ class DownloadsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        recyclerView.setBackgroundColor(AppAccent.currentPageColor(this))
+        matchBarsToTheme()
         lastShown = null
         show()
     }
@@ -120,10 +141,17 @@ class DownloadsActivity : AppCompatActivity() {
         if (isFinishing || isDestroyed) return
         val stored = Downloads.stored(this)
         val summary = Downloads.summary(this)
-        val wifiOnly = Settings(this).downloadsWifiOnly
+        val settings = Settings(this)
+        val wifiOnly = settings.downloadsWifiOnly
+        val autoSyncLoved = settings.autoSyncLoved
+        val pinnedCount = settings.pinnedDownloads.size
         val key = ViewKey(
             summary = summary,
             wifiOnly = wifiOnly,
+            autoSyncLoved = autoSyncLoved,
+            pinnedCount = pinnedCount,
+            syncing = syncing,
+            syncStatus = syncStatus,
             items = stored.map { item ->
                 ItemKey(
                     trackId = item.track.trackId,
@@ -141,7 +169,17 @@ class DownloadsActivity : AppCompatActivity() {
         lastShown = key
 
         val rows = ArrayList<Row>(stored.size + 4)
-        rows.add(Row.Header(summary = summary, wifiOnly = wifiOnly, empty = stored.isEmpty()))
+        rows.add(
+            Row.Header(
+                summary = summary,
+                wifiOnly = wifiOnly,
+                autoSyncLoved = autoSyncLoved,
+                pinnedCount = pinnedCount,
+                syncing = syncing,
+                syncStatus = syncStatus,
+                empty = stored.isEmpty(),
+            ),
+        )
         if (stored.isNotEmpty()) {
             val groups = stored.groupBy { DownloadData.groupName(it.track) to it.track.artist }
                 .entries
@@ -229,6 +267,100 @@ class DownloadsActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    private fun openPinnedPlaylistsDialog() {
+        val settings = Settings(this)
+        val server = settings.server
+        val token = settings.token
+        if (server == null || token == null) {
+            syncStatus = getString(R.string.downloads_connect_first)
+            show()
+            return
+        }
+        syncStatus = getString(R.string.downloads_pinned_loading)
+        show()
+        Pools.io.execute {
+            val answer = NoticeWorker.fetch(Car.address(server, "playlists"), token)
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                val (status, body) = answer ?: run {
+                    syncStatus = getString(R.string.downloads_pinned_error)
+                    show()
+                    return@post
+                }
+                if (status != 200 || body == null) {
+                    syncStatus = getString(R.string.downloads_pinned_error)
+                    show()
+                    return@post
+                }
+                val page = Car.page(body)
+                if (page == null || !page.connected) {
+                    syncStatus = getString(R.string.downloads_pinned_error)
+                    show()
+                    return@post
+                }
+                val folders = page.items.mapNotNull { entry ->
+                    (entry as? CarEntry.Folder)?.takeIf { PinnedSync.isPlaylistNode(it.node) }
+                }
+                if (folders.isEmpty()) {
+                    syncStatus = getString(R.string.downloads_pinned_empty)
+                    show()
+                    return@post
+                }
+                syncStatus = null
+                show()
+                val existingNodes = Settings(this).pinnedDownloads.mapTo(HashSet()) { it.node }
+                val labels = folders.map { folder ->
+                    if (folder.subtitle != null) "${folder.title} (${folder.subtitle})" else folder.title
+                }.toTypedArray()
+                val checked = BooleanArray(folders.size) { existingNodes.contains(folders[it].node) }
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.downloads_pinned_title)
+                    .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                        checked[which] = isChecked
+                    }
+                    .setPositiveButton(R.string.downloads_pinned_save) { _, _ ->
+                        val selected = folders.indices.mapNotNull { index ->
+                            if (checked[index]) PinnedTarget(folders[index].node, folders[index].title) else null
+                        }
+                        Settings(this).pinnedDownloads = PinnedSync.sanitize(selected)
+                        DownloadSyncWorker.refreshSchedule(this)
+                        show()
+                        if (selected.isNotEmpty()) runSyncNow()
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+        }
+    }
+
+    private fun runSyncNow() {
+        if (syncing) return
+        val settings = Settings(this)
+        if (settings.server == null || settings.token == null) {
+            syncStatus = getString(R.string.downloads_connect_first)
+            show()
+            return
+        }
+        syncing = true
+        syncStatus = getString(R.string.downloads_syncing)
+        show()
+        val app = applicationContext
+        Pools.io.execute {
+            val outcome = DownloadSyncWorker.sync(app, background = false)
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                syncing = false
+                syncStatus = when {
+                    outcome.unauthorized -> getString(R.string.downloads_connect_first)
+                    outcome.unreachable -> getString(R.string.downloads_sync_unreachable)
+                    outcome.queued > 0 -> getString(R.string.downloads_sync_queued, outcome.queued)
+                    else -> getString(R.string.downloads_sync_up_to_date)
+                }
+                show()
+            }
+        }
+    }
+
     private fun sendPlayDownloads(target: MediaController, tracks: List<BridgeTrack>, at: Int) {
         target.sendCustomCommand(
             PlaybackBridge.CMD_PLAY_DOWNLOADS,
@@ -256,6 +388,13 @@ class DownloadsActivity : AppCompatActivity() {
             submitList(next)
         }
 
+        fun updateAutoLoved(checked: Boolean) {
+            val first = currentList.firstOrNull() as? Row.Header ?: return
+            val next = currentList.toMutableList()
+            next[0] = first.copy(autoSyncLoved = checked)
+            submitList(next)
+        }
+
         override fun getItemViewType(position: Int): Int = when (getItem(position)) {
             is Row.Header -> TYPE_HEADER
             is Row.GroupHeader -> TYPE_GROUP
@@ -276,6 +415,25 @@ class DownloadsActivity : AppCompatActivity() {
                         text = getString(R.string.downloads_wifi_only)
                         minHeight = dp(48)
                     }
+                    val lovedSwitch = SwitchCompat(this@DownloadsActivity).apply {
+                        text = getString(R.string.downloads_auto_loved)
+                        minHeight = dp(48)
+                    }
+                    val pinnedButton = Button(this@DownloadsActivity).apply {
+                        isAllCaps = false
+                        setOnClickListener { openPinnedPlaylistsDialog() }
+                    }
+                    val syncButton = Button(this@DownloadsActivity).apply {
+                        text = getString(R.string.downloads_sync_now)
+                        isAllCaps = false
+                        setOnClickListener { runSyncNow() }
+                    }
+                    val actionsRow = LinearLayout(this@DownloadsActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        addView(pinnedButton)
+                        addView(syncButton)
+                    }
+                    val syncStatusView = text("", 13f, muted = true)
                     val howView = text(getString(R.string.downloads_how), 15f, muted = true)
                     val localButton = Button(this@DownloadsActivity).apply {
                         text = getString(R.string.downloads_open_local)
@@ -290,10 +448,13 @@ class DownloadsActivity : AppCompatActivity() {
                         addView(titleView)
                         addView(summaryView)
                         addView(wifiSwitch)
+                        addView(lovedSwitch)
+                        addView(actionsRow)
+                        addView(syncStatusView)
                         addView(howView)
                         addView(localButton)
                     }
-                    HeaderHolder(view, summaryView, wifiSwitch, howView)
+                    HeaderHolder(view, summaryView, wifiSwitch, lovedSwitch, pinnedButton, syncButton, syncStatusView, howView)
                 }
                 TYPE_GROUP -> {
                     val albumView = text("", 18f, bold = true)
@@ -360,6 +521,25 @@ class DownloadsActivity : AppCompatActivity() {
                         adapter.updateWifi(checked)
                         lastShown = lastShown?.copy(wifiOnly = checked)
                     }
+                    h.loved.setOnCheckedChangeListener(null)
+                    h.loved.isChecked = item.autoSyncLoved
+                    tintSwitch(h.loved)
+                    h.loved.setOnCheckedChangeListener { _, checked ->
+                        Settings(this@DownloadsActivity).autoSyncLoved = checked
+                        DownloadSyncWorker.refreshSchedule(this@DownloadsActivity)
+                        adapter.updateAutoLoved(checked)
+                        lastShown = lastShown?.copy(autoSyncLoved = checked)
+                        show()
+                        if (checked) runSyncNow()
+                    }
+                    h.pinned.text = if (item.pinnedCount > 0) {
+                        getString(R.string.downloads_pinned_playlists_count, item.pinnedCount)
+                    } else {
+                        getString(R.string.downloads_pinned_playlists)
+                    }
+                    h.sync.isEnabled = !item.syncing && (item.autoSyncLoved || item.pinnedCount > 0)
+                    h.syncStatus.text = item.syncStatus ?: ""
+                    h.syncStatus.visibility = if (item.syncStatus != null) View.VISIBLE else View.GONE
                     h.how.visibility = if (item.empty) View.VISIBLE else View.GONE
                 }
                 is Row.GroupHeader -> {
@@ -397,6 +577,10 @@ class DownloadsActivity : AppCompatActivity() {
         view: View,
         val summary: TextView,
         val wifi: SwitchCompat,
+        val loved: SwitchCompat,
+        val pinned: Button,
+        val sync: Button,
+        val syncStatus: TextView,
         val how: TextView,
     ) : RecyclerView.ViewHolder(view)
 

@@ -25,6 +25,19 @@
     <string name="downloads_none">Nothing downloaded yet.</string>
     <string name="downloads_how">Open an album or playlist in Soundscape and press Download to keep it on this phone.</string>
     <string name="downloads_wifi_only">Download only on Wi-Fi</string>
+    <string name="downloads_auto_loved">Auto-download loved songs</string>
+    <string name="downloads_pinned_playlists">Pinned playlists</string>
+    <string name="downloads_pinned_playlists_count" tools:ignore="PluralsCandidate">Pinned playlists (%1$d)</string>
+    <string name="downloads_sync_now">Sync now</string>
+    <string name="downloads_syncing">Syncing pinned playlists &amp; loved songs…</string>
+    <string name="downloads_sync_queued" tools:ignore="PluralsCandidate">Queued %1$d new songs for download.</string>
+    <string name="downloads_sync_up_to_date">All pinned playlists and loved songs are up to date.</string>
+    <string name="downloads_sync_unreachable">Couldn\'t reach your server to sync.</string>
+    <string name="downloads_pinned_title">Auto-download playlists</string>
+    <string name="downloads_pinned_loading">Loading playlists…</string>
+    <string name="downloads_pinned_empty">No playlists found in your Navidrome library.</string>
+    <string name="downloads_pinned_error">Couldn\'t load playlists from your server.</string>
+    <string name="downloads_pinned_save">Save</string>
     <string name="downloads_progress" tools:ignore="PluralsCandidate">%1$d of %2$d downloaded</string>
     <string name="downloads_play">Play</string>
     <string name="downloads_remove">Remove</string>

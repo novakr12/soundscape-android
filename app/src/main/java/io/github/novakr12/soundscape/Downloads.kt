@@ -292,15 +292,20 @@ object Downloads {
                 AppBridgeProvider.METHOD_DOWNLOADS_WIFI_ONLY,
                 extras = Bundle().apply { putBoolean(AppBridgeProvider.KEY_WIFI_ONLY, wifiOnly) },
             )
+            DownloadSyncWorker.refreshSchedule(app)
             return
         }
         Settings(app).downloadsWifiOnly = wifiOnly
         if (hasDownloadStore(app)) {
-            DownloadService.sendSetRequirements(app, SongDownloadService::class.java, requirements(wifiOnly), false)
+            try {
+                DownloadService.sendSetRequirements(app, SongDownloadService::class.java, requirements(wifiOnly), false)
+            } catch (_: IllegalStateException) {
+                manager(app).requirements = requirements(wifiOnly)
+            }
         }
     }
 
-    fun add(context: Context, server: String, tracks: List<BridgeTrack>) {
+    fun add(context: Context, server: String, tracks: List<BridgeTrack>, background: Boolean = false) {
         if (tracks.isEmpty()) return
         val app = context.applicationContext
         if (!SoundscapeApp.isPlaybackProcess(app)) {
@@ -310,6 +315,7 @@ object Downloads {
                     AppBridgeProvider.METHOD_DOWNLOADS_ADD,
                     extras = Bundle().apply {
                         putString(AppBridgeProvider.KEY_SERVER, server)
+                        putBoolean(AppBridgeProvider.KEY_BACKGROUND, background)
                         putString(AppBridgeProvider.KEY_TRACKS_JSON, PlaybackCodecs.encodeTracks(chunk))
                     },
                 )
@@ -317,7 +323,8 @@ object Downloads {
             invalidateRemoteCache()
             return
         }
-        manager(app)
+        val dm = manager(app)
+        var directQueued = false
         for (track in tracks) {
             val existing = synchronized(lock) { known[track.trackId] }
             if (existing != null && existing.state != Download.STATE_FAILED) continue
@@ -325,7 +332,20 @@ object Downloads {
                 .setCustomCacheKey(track.trackId)
                 .setData(DownloadData.encode(track))
                 .build()
-            DownloadService.sendAddDownload(app, SongDownloadService::class.java, request, false)
+            if (background) {
+                dm.addDownload(request)
+                directQueued = true
+            } else {
+                try {
+                    DownloadService.sendAddDownload(app, SongDownloadService::class.java, request, false)
+                } catch (_: IllegalStateException) {
+                    dm.addDownload(request)
+                    directQueued = true
+                }
+            }
+        }
+        if (directQueued) {
+            dm.resumeDownloads()
         }
     }
 

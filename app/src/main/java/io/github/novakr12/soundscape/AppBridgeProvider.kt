@@ -88,9 +88,10 @@ class AppBridgeProvider : ContentProvider() {
 
             METHOD_DOWNLOADS_ADD -> {
                 val server = extras?.getString(KEY_SERVER) ?: return Bundle()
+                val background = extras?.getBoolean(KEY_BACKGROUND, false) ?: false
                 val tracks = PlaybackCodecs.decodeTracks(extras.getString(KEY_TRACKS_JSON))
                 if (tracks.isNotEmpty()) {
-                    onMainOrNull { Downloads.add(app, server, tracks) } ?: return null
+                    onMainOrNull { Downloads.add(app, server, tracks, background = background) } ?: return null
                 }
                 Bundle()
             }
@@ -301,6 +302,7 @@ class AppBridgeProvider : ContentProvider() {
         const val KEY_TRACKS_JSON = "tracks_json"
         const val KEY_TRACK_IDS = "track_ids"
         const val KEY_WIFI_ONLY = "wifi_only"
+        const val KEY_BACKGROUND = "background"
         const val KEY_SINCE_VERSION = "since_version"
         const val KEY_VERSION = "version"
         const val KEY_UNCHANGED = "unchanged"

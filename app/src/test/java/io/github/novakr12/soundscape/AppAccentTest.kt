@@ -38,4 +38,48 @@ class AppAccentTest {
         val redChannel = (parsed ushr 16) and 0xFF
         assertTrue(blueChannel > redChannel)
     }
+
+    @Test
+    fun tintedSurfacesKeepHighContrastAndSkipMonochrome() {
+        fun luminance(argb: Int): Double {
+            fun lin(channel: Int): Double {
+                val c = (channel and 0xFF) / 255.0
+                return if (c <= 0.04045) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * lin(argb ushr 16) + 0.7152 * lin(argb ushr 8) + 0.0722 * lin(argb)
+        }
+
+        fun contrast(a: Int, b: Int): Double {
+            val la = luminance(a)
+            val lb = luminance(b)
+            val hi = maxOf(la, lb)
+            val lo = minOf(la, lb)
+            return (hi + 0.05) / (lo + 0.05)
+        }
+
+        val presets = listOf(
+            "#1db954",
+            "#14b8a6",
+            "#3b82f6",
+            "#8b5cf6",
+            "#ec4899",
+            "#ef4444",
+            "#f97316",
+            "#eab308",
+        )
+        for (hex in presets) {
+            for (dark in listOf(true, false)) {
+                val tp = AppAccent.tintedSurfaces(hex, dark)
+                assertNotNull("expected tinted surfaces for $hex dark=$dark", tp)
+                tp!!
+                assertTrue(contrast(tp.text, tp.page) >= 10.0)
+                assertTrue(contrast(tp.text, tp.surface) >= 10.0)
+                assertTrue(contrast(tp.muted, tp.page) >= 4.5)
+                assertTrue(contrast(tp.muted, tp.surface) >= 4.5)
+            }
+        }
+        assertNull(AppAccent.tintedSurfaces("#c8c8d0", true))
+        assertNull(AppAccent.tintedSurfaces("#52525b", false))
+        assertNull(AppAccent.tintedSurfaces("#808080", true))
+    }
 }
