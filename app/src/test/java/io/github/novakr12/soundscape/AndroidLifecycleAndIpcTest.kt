@@ -110,6 +110,12 @@ class AndroidLifecycleAndIpcTest {
         val status = provider.call(AppBridgeProvider.METHOD_PLAYBACK_STATUS, null, null)
         assertNotNull(status)
         assertFalse(status!!.getBoolean(AppBridgeProvider.KEY_RUNNING))
+
+        assertNotNull(provider.call(AppBridgeProvider.METHOD_PREF_FORGET_CONNECTION, null, null))
+        assertNull(
+            provider.call(AppBridgeProvider.METHOD_PREF_GET_STRING, Settings.USER, null)
+                ?.getString(AppBridgeProvider.KEY_VALUE),
+        )
     }
 
     @Test
@@ -167,7 +173,7 @@ class AndroidLifecycleAndIpcTest {
 
     @Test
     fun queueOpsStageTextRoundTripsAndDeletesOversizedDownloadsJson() {
-        val largeMap = (0 until 2500).associate { "track-$it" to "done" }
+        val largeMap = (0 until 4000).associate { "track-$it" to "done" }
         val encoded = PlaybackCodecs.encodeStringMap(largeMap)
         assertTrue(encoded.toByteArray(Charsets.UTF_8).size > QueueOps.INLINE_TRACKS_LIMIT_BYTES)
 
@@ -181,6 +187,6 @@ class AndroidLifecycleAndIpcTest {
         val consumed = QueueOps.consumeStagedText(context.filesDir, QueueOps.DOWNLOADS_HANDOFF_PREFIX, stagedName)
         assertEquals(encoded, consumed)
         assertFalse(stagedFile.exists())
-        assertEquals(2500, PlaybackCodecs.decodeStringMap(consumed).size)
+        assertEquals(4000, PlaybackCodecs.decodeStringMap(consumed).size)
     }
 }

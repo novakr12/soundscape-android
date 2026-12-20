@@ -29,28 +29,28 @@ class AppBridgeProvider : ContentProvider() {
         return when (method) {
             METHOD_PREF_GET_STRING -> {
                 val key = arg ?: return null
-                Bundle().apply { putString(KEY_VALUE, Settings(app).getRawString(key)) }
+                Bundle().apply { putString(KEY_VALUE, Settings.local(app).getRawString(key)) }
             }
             METHOD_PREF_PUT_STRING -> {
                 val key = arg ?: return null
                 val remove = extras?.getBoolean(KEY_REMOVE, false) ?: false
-                Settings(app).putRawString(key, if (remove) null else extras?.getString(KEY_VALUE))
+                Settings.local(app).putRawString(key, if (remove) null else extras?.getString(KEY_VALUE))
                 Bundle()
             }
             METHOD_PREF_GET_BOOLEAN -> {
                 val key = arg ?: return null
                 val default = extras?.getBoolean(KEY_DEFAULT, false) ?: false
-                Bundle().apply { putBoolean(KEY_VALUE, Settings(app).getRawBoolean(key, default)) }
+                Bundle().apply { putBoolean(KEY_VALUE, Settings.local(app).getRawBoolean(key, default)) }
             }
             METHOD_PREF_PUT_BOOLEAN -> {
                 val key = arg ?: return null
                 val value = extras?.getBoolean(KEY_VALUE, false) ?: false
-                Settings(app).putRawBoolean(key, value)
+                Settings.local(app).putRawBoolean(key, value)
                 Bundle()
             }
             METHOD_PREF_GET_LONG -> {
                 val key = arg ?: return null
-                val settings = Settings(app)
+                val settings = Settings.local(app)
                 val present = settings.hasRawKey(key)
                 val default = extras?.getLong(KEY_DEFAULT, 0L) ?: 0L
                 Bundle().apply {
@@ -61,16 +61,16 @@ class AppBridgeProvider : ContentProvider() {
             METHOD_PREF_PUT_LONG -> {
                 val key = arg ?: return null
                 val remove = extras?.getBoolean(KEY_REMOVE, false) ?: false
-                Settings(app).putRawLong(key, if (remove) null else extras?.getLong(KEY_VALUE, 0L))
+                Settings.local(app).putRawLong(key, if (remove) null else extras?.getLong(KEY_VALUE, 0L))
                 Bundle()
             }
-            METHOD_PREF_DEVICE_ID -> Bundle().apply { putString(KEY_VALUE, Settings(app).deviceId) }
+            METHOD_PREF_DEVICE_ID -> Bundle().apply { putString(KEY_VALUE, Settings.local(app).deviceId) }
             METHOD_PREF_FORGET_CONNECTION -> {
-                Settings(app).forgetConnection()
+                Settings.local(app).forgetConnection()
                 Bundle()
             }
             METHOD_PREF_SETTINGS_SNAPSHOT -> {
-                val snap = Settings(app).settingsSnapshot()
+                val snap = Settings.local(app).settingsSnapshot()
                 Bundle().apply {
                     putBoolean(Settings.TOKEN, snap.connected)
                     putString(Settings.USER, snap.user)

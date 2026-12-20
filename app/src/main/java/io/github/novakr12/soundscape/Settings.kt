@@ -20,9 +20,10 @@ data class SettingsSnapshot(
     val discordAppId: String?,
 )
 
-class Settings(context: Context) {
+class Settings private constructor(context: Context, private val local: Boolean) {
+    constructor(context: Context) : this(context, SoundscapeApp.isPlaybackProcess(context.applicationContext))
+
     private val app = context.applicationContext
-    private val local = SoundscapeApp.isPlaybackProcess(app)
     private val stored: SharedPreferences by lazy { app.getSharedPreferences("soundscape", Context.MODE_PRIVATE) }
 
     var server: String?
@@ -304,6 +305,8 @@ class Settings(context: Context) {
     }
 
     companion object {
+        internal fun local(context: Context): Settings = Settings(context, local = true)
+
         internal const val SERVER = "server"
         internal const val TOKEN = "token"
         internal const val USER = "user"
