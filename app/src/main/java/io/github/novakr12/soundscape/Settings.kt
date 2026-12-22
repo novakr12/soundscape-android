@@ -18,6 +18,8 @@ data class SettingsSnapshot(
     val updateAvailable: String?,
     val discord: Boolean,
     val discordAppId: String?,
+    val mobileQuality: Int,
+    val downloadQuality: Int,
 )
 
 class Settings private constructor(context: Context, private val local: Boolean) {
@@ -116,6 +118,14 @@ class Settings private constructor(context: Context, private val local: Boolean)
     var downloadsWifiOnly: Boolean
         get() = getBoolean(WIFI_ONLY, false)
         set(value) = putBoolean(WIFI_ONLY, value)
+
+    var mobileQuality: Int
+        get() = getLong(MOBILE_QUALITY, 0L).toInt().takeIf { it in QUALITIES } ?: 0
+        set(value) = putLong(MOBILE_QUALITY, value.toLong())
+
+    var downloadQuality: Int
+        get() = getLong(DOWNLOAD_QUALITY, 0L).toInt().takeIf { it in QUALITIES } ?: 0
+        set(value) = putLong(DOWNLOAD_QUALITY, value.toLong())
 
     var autoSyncLoved: Boolean
         get() = getBoolean(AUTO_SYNC_LOVED, false)
@@ -286,6 +296,8 @@ class Settings private constructor(context: Context, private val local: Boolean)
                     updateAvailable = bundle.getString(UPDATE_AVAILABLE),
                     discord = bundle.getBoolean(DISCORD, false),
                     discordAppId = bundle.getString(DISCORD_APP_ID),
+                    mobileQuality = bundle.getInt(MOBILE_QUALITY, 0),
+                    downloadQuality = bundle.getInt(DOWNLOAD_QUALITY, 0),
                 )
             }
         }
@@ -301,6 +313,8 @@ class Settings private constructor(context: Context, private val local: Boolean)
             updateAvailable = updateAvailable,
             discord = discord,
             discordAppId = discordAppId,
+            mobileQuality = mobileQuality,
+            downloadQuality = downloadQuality,
         )
     }
 
@@ -318,6 +332,9 @@ class Settings private constructor(context: Context, private val local: Boolean)
         private const val VOLUME = "volume"
         private const val EQUALIZER = "equalizer"
         internal const val WIFI_ONLY = "downloads_wifi_only"
+        internal const val MOBILE_QUALITY = "mobile_quality"
+        internal const val DOWNLOAD_QUALITY = "download_quality"
+        internal val QUALITIES = setOf(0, 160, 128)
         private const val AUTO_SYNC_LOVED = "auto_sync_loved"
         private const val PINNED_DOWNLOADS = "pinned_downloads"
         private const val LAST_DOWNLOAD_SYNC = "last_download_sync"

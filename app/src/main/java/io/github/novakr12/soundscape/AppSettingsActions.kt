@@ -33,6 +33,8 @@ internal class AppSettingsActions(
             updateStatus = updateStatus,
             discord = snap.discord,
             discordAppId = snap.discordAppId,
+            mobileQuality = snap.mobileQuality,
+            downloadQuality = snap.downloadQuality,
         )
     }
 
@@ -65,6 +67,10 @@ internal class AppSettingsActions(
                         startNotifications()
                     }
                 }
+            }
+            is SettingsCommand.Quality -> when (command.name) {
+                SettingsPage.QUALITY_MOBILE -> settings.mobileQuality = command.value
+                SettingsPage.QUALITY_DOWNLOADS -> settings.downloadQuality = command.value
             }
             is SettingsCommand.DiscordApp -> {
                 val id = command.id.trim()

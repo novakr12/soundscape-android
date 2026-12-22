@@ -59,6 +59,11 @@ class BridgeTest {
         assertEquals("$server/api/listen/band-two", Bridge.streamAddress(server, state.tracks[1]))
         val odd = state.tracks[1].copy(trackId = "a b/c")
         assertEquals("$server/api/listen/a%20b%2Fc", Bridge.streamAddress(server, odd))
+        assertEquals("$server/api/full-song/nd-1?bitrate=160", Bridge.withQuality("$server/api/full-song/nd-1", 160))
+        assertEquals("$server/api/full-song/nd-1", Bridge.withQuality("$server/api/full-song/nd-1", 0))
+        assertEquals("content://media/1", Bridge.withQuality("content://media/1", 160))
+        assertEquals(160, Bridge.qualityOf("$server/api/full-song/nd-1?bitrate=160"))
+        assertEquals(0, Bridge.qualityOf("$server/api/full-song/nd-1"))
     }
 
     @Test

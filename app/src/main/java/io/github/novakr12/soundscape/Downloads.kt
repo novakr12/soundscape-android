@@ -2,6 +2,7 @@ package io.github.novakr12.soundscape
 
 import android.content.Context
 import android.database.ContentObserver
+import android.net.ConnectivityManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -12,7 +13,10 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheKeyFactory
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.offline.Download
@@ -29,12 +33,12 @@ data class Stored(val track: BridgeTrack, val state: Int, val bytes: Long, val p
 object Downloads {
     private const val ADD_CHUNK_SIZE = 200
     private const val REMOVE_CHUNK_SIZE = 500
+    private const val STREAMED = "streamed:"
     private val lock = Any()
     private val version = AtomicLong(1L)
     private var appContext: Context? = null
     private var database: StandaloneDatabaseProvider? = null
     private var cache: SimpleCache? = null
-    private var cacheFactory: CacheDataSource.Factory? = null
     private var manager: DownloadManager? = null
     private val known = linkedMapOf<String, Download>()
     private val watchers = mutableSetOf<() -> Unit>()
@@ -96,7 +100,7 @@ object Downloads {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(Net.userAgent)
             .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(30_000)
+            .setReadTimeoutMs(60_000)
         return ResolvingDataSource.Factory(http) { dataSpec ->
             val settings = Settings(app)
             val token = settings.token
@@ -113,26 +117,66 @@ object Downloads {
 
     fun playing(context: Context): DataSource.Factory {
         val app = context.applicationContext
-        val upstream = withToken(app)
+        val server = withToken(app)
         val downstream = DataSource.Factory {
+            val quality by lazy { streamQuality(app) }
+            val upstream = ResolvingDataSource.Factory(server) { spec ->
+                spec.withUri(Bridge.withQuality(spec.uri.toString(), quality).toUri())
+            }
             if (!hasDownloadStore(app)) {
                 upstream.createDataSource()
             } else {
-                cacheDataSourceFactory(app, upstream).createDataSource()
+                downloadedFirst(cache(app), upstream).createDataSource()
             }
         }
         return androidx.media3.datasource.DefaultDataSource.Factory(app, downstream)
     }
 
-    private fun cacheDataSourceFactory(app: Context, upstream: DataSource.Factory): CacheDataSource.Factory =
-        synchronized(lock) {
-            cacheFactory ?: CacheDataSource.Factory()
-                .setCache(cache(app))
-                .setUpstreamDataSourceFactory(upstream)
-                .setCacheWriteDataSinkFactory(null)
-                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-                .also { cacheFactory = it }
+    internal fun downloadedFirst(cache: Cache, upstream: DataSource.Factory): CacheDataSource.Factory {
+        var downloaded: Boolean? = null
+        return CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(upstream)
+            .setCacheWriteDataSinkFactory(null)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            .setCacheKeyFactory { spec ->
+                val key = CacheKeyFactory.DEFAULT.buildCacheKey(spec)
+                val whole = downloaded ?: isWhole(cache, key).also { downloaded = it }
+                if (whole) key else "$STREAMED$key"
+            }
+    }
+
+    private fun isWhole(cache: Cache, key: String): Boolean {
+        val length = ContentMetadata.getContentLength(cache.getContentMetadata(key))
+        return length > 0 && cache.isCached(key, 0, length)
+    }
+
+    private fun streamQuality(context: Context): Int {
+        val network = context.getSystemService(ConnectivityManager::class.java)
+        return if (network.isActiveNetworkMetered) Settings(context).mobileQuality else 0
+    }
+
+    fun prepareNext(context: Context, server: String, track: BridgeTrack, token: String?) {
+        val app = context.applicationContext
+        if (LocalLibrary.isLocalTrackId(track.trackId)) return
+        Pools.io.execute {
+            val quality = streamQuality(app)
+            if (quality == 0 || (hasDownloadStore(app) && isWhole(cache(app), track.trackId))) return@execute
+            runCatching {
+                val connection = Net.open(
+                    Bridge.withQuality(Bridge.streamAddress(server, track), quality),
+                    token = token,
+                    readTimeoutMs = 60_000,
+                )
+                try {
+                    connection.setRequestProperty("Range", "bytes=0-0")
+                    connection.responseCode
+                } finally {
+                    connection.disconnect()
+                }
+            }
         }
+    }
 
     fun manager(context: Context): DownloadManager {
         synchronized(lock) {
@@ -324,11 +368,14 @@ object Downloads {
             return
         }
         val dm = manager(app)
+        val quality = Settings(app).downloadQuality
         var directQueued = false
         for (track in tracks) {
             val existing = synchronized(lock) { known[track.trackId] }
             if (existing != null && existing.state != Download.STATE_FAILED) continue
-            val request = DownloadRequest.Builder(track.trackId, Bridge.streamAddress(server, track).toUri())
+            val startedAs = existing?.let { Bridge.qualityOf(it.request.uri.toString()) }
+            val address = Bridge.withQuality(Bridge.streamAddress(server, track), startedAs ?: quality)
+            val request = DownloadRequest.Builder(track.trackId, address.toUri())
                 .setCustomCacheKey(track.trackId)
                 .setData(DownloadData.encode(track))
                 .build()

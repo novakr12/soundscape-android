@@ -83,6 +83,8 @@ class AppBridgeProvider : ContentProvider() {
                     putString(Settings.UPDATE_AVAILABLE, snap.updateAvailable)
                     putBoolean(Settings.DISCORD, snap.discord)
                     putString(Settings.DISCORD_APP_ID, snap.discordAppId)
+                    putInt(Settings.MOBILE_QUALITY, snap.mobileQuality)
+                    putInt(Settings.DOWNLOAD_QUALITY, snap.downloadQuality)
                 }
             }
 

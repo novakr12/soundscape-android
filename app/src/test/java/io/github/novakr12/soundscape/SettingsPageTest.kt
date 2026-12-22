@@ -47,6 +47,27 @@ class SettingsPageTest {
     }
 
     @Test
+    fun takesOnlyKnownQualities() {
+        val ask = SettingsPage.parse(
+            """{"page":"123","commands":[
+                {"do":"quality","name":"mobile_quality","value":160},
+                {"do":"quality","name":"download_quality","value":0},
+                {"do":"quality","name":"mobile_quality","value":96},
+                {"do":"quality","name":"mobile_quality","value":"160"},
+                {"do":"quality","name":"other","value":128}
+            ]}""",
+        )!!
+        assertEquals("123", ask.page)
+        assertEquals(
+            listOf(
+                SettingsCommand.Quality("mobile_quality", 160),
+                SettingsCommand.Quality("download_quality", 0),
+            ),
+            ask.commands,
+        )
+    }
+
+    @Test
     fun ignoresOtherPages() {
         assertNull(SettingsPage.parse("null"))
         assertNull(SettingsPage.parse(null))
@@ -78,6 +99,7 @@ class SettingsPageTest {
                     updateStatus = "available",
                     discord = true,
                     discordAppId = "1234567890123456789",
+                    mobileQuality = 160,
                 ),
                 null,
             ),
@@ -98,6 +120,8 @@ class SettingsPageTest {
         assertEquals("available", settings.getString("update_status"))
         assertTrue(settings.getBoolean("discord"))
         assertEquals("1234567890123456789", settings.getString("discord_app_id"))
+        assertEquals(160, settings.getInt("mobile_quality"))
+        assertEquals(0, settings.getInt("download_quality"))
         val minimal = JSONObject(SettingsPage.payload(AppSettingsView("1", false, null, true, true, true), "x"))
             .getJSONObject("settings")
         assertTrue(minimal.isNull("user"))

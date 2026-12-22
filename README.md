@@ -6,6 +6,7 @@ Android app for [Soundscape](https://github.com/novakr12/soundscape) (requires A
 
 - **Native background playback**: ExoPlayer audio engine with gapless playback, waveform seekbar, ReplayGain, 10-band equalizer, sleep timer, visualizer, queue editing, radio, and saving queues as Navidrome playlists.
 - **Offline downloads**: download albums and playlists (with optional Wi-Fi-only mode), play offline from the Downloads screen, and sync offline plays when reconnected.
+- **Data saving**: optional Opus 160 or 128 on mobile data and for new downloads; Wi-Fi always plays the original.
 - **Android Auto**: browse new albums, playlists, shuffle, and downloads, with voice search in the car.
 - **Remote sync & lock screen**: appear in Soundscape **Devices**, hand off playback, and control other devices from the media notification and lock screen.
 - **Immersive UI & notifications**: full-screen Theater Mode, dark/light theme and system bar sync, accent-matched launcher icon, notifications (followers, releases, milestones, weekly recap, streak reminder), and in-app update checks.

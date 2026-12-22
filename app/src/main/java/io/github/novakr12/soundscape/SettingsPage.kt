@@ -4,6 +4,7 @@ import org.json.JSONObject
 
 sealed class SettingsCommand {
     data class Option(val name: String, val value: Boolean) : SettingsCommand()
+    data class Quality(val name: String, val value: Int) : SettingsCommand()
     data class DiscordApp(val id: String) : SettingsCommand()
     data object Connect : SettingsCommand()
     data object Disconnect : SettingsCommand()
@@ -32,6 +33,8 @@ data class AppSettingsView(
     val updateStatus: String? = null,
     val discord: Boolean = false,
     val discordAppId: String? = null,
+    val mobileQuality: Int = 0,
+    val downloadQuality: Int = 0,
 )
 
 object SettingsPage {
@@ -42,6 +45,8 @@ object SettingsPage {
     const val OPTION_STREAK = "streak_reminder"
     const val OPTION_UPDATE = "update_notice"
     const val OPTION_DISCORD = "discord"
+    const val QUALITY_MOBILE = "mobile_quality"
+    const val QUALITY_DOWNLOADS = "download_quality"
     private val OPTIONS = setOf(
         OPTION_BACKGROUND,
         OPTION_NOTIFICATIONS,
@@ -51,6 +56,7 @@ object SettingsPage {
         OPTION_UPDATE,
         OPTION_DISCORD,
     )
+    private val QUALITY_NAMES = setOf(QUALITY_MOBILE, QUALITY_DOWNLOADS)
     private const val MOST_AT_ONCE = 20
 
     const val READ = """(() => {
@@ -83,6 +89,15 @@ object SettingsPage {
                     val value = item.opt("value")
                     if (name in OPTIONS && value is Boolean) {
                         SettingsCommand.Option(name, value)
+                    } else {
+                        null
+                    }
+                }
+                "quality" -> {
+                    val name = item.optString("name")
+                    val value = item.opt("value")
+                    if (name in QUALITY_NAMES && value is Int && value in Settings.QUALITIES) {
+                        SettingsCommand.Quality(name, value)
                     } else {
                         null
                     }
@@ -120,7 +135,9 @@ object SettingsPage {
                 .put("update", view.update ?: JSONObject.NULL)
                 .put("update_status", view.updateStatus ?: JSONObject.NULL)
                 .put(OPTION_DISCORD, view.discord)
-                .put("discord_app_id", view.discordAppId ?: JSONObject.NULL),
+                .put("discord_app_id", view.discordAppId ?: JSONObject.NULL)
+                .put(QUALITY_MOBILE, view.mobileQuality)
+                .put(QUALITY_DOWNLOADS, view.downloadQuality),
         )
         .put("error", error ?: JSONObject.NULL)
         .toString()

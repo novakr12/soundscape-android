@@ -90,10 +90,18 @@ class AndroidLifecycleAndIpcTest {
         val putWifi = Bundle().apply { putBoolean(AppBridgeProvider.KEY_VALUE, true) }
         assertNotNull(provider.call(AppBridgeProvider.METHOD_PREF_PUT_BOOLEAN, Settings.WIFI_ONLY, putWifi))
 
+        val putMobileQuality = Bundle().apply {
+            putBoolean(AppBridgeProvider.KEY_REMOVE, false)
+            putLong(AppBridgeProvider.KEY_VALUE, 160L)
+        }
+        assertNotNull(provider.call(AppBridgeProvider.METHOD_PREF_PUT_LONG, Settings.MOBILE_QUALITY, putMobileQuality))
+
         val snapshot = provider.call(AppBridgeProvider.METHOD_PREF_SETTINGS_SNAPSHOT, null, null)
         assertNotNull(snapshot)
         assertEquals("alice", snapshot!!.getString(Settings.USER))
         assertTrue(snapshot.getBoolean(Settings.WIFI_ONLY))
+        assertEquals(160, snapshot.getInt(Settings.MOBILE_QUALITY))
+        assertEquals(0, snapshot.getInt(Settings.DOWNLOAD_QUALITY))
         assertFalse(snapshot.getBoolean(Settings.TOKEN))
         assertTrue(snapshot.containsKey(Settings.BACKGROUND))
         assertTrue(snapshot.containsKey(Settings.NOTIFICATIONS))

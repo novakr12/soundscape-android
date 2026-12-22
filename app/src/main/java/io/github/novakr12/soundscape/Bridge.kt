@@ -163,6 +163,11 @@ object Bridge {
         else -> "$server/api/listen/${encodeQueryPart(track.trackId)}"
     }
 
+    fun withQuality(address: String, bitRate: Int): String =
+        if (bitRate == 0 || !address.startsWith("http")) address else "$address?bitrate=$bitRate"
+
+    fun qualityOf(address: String): Int = address.substringAfter("?bitrate=", "0").toIntOrNull() ?: 0
+
     fun coverAddress(server: String, cover: String?): String? = when {
         cover == null -> null
         cover.startsWith("https://") || cover.startsWith("http://") -> cover

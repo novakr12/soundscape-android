@@ -692,6 +692,8 @@ internal class NativePlayback(
         if (index == announced && player.repeatMode != Player.REPEAT_MODE_ONE) return
         announced = index
         tracks.getOrNull(index)?.let { service.report("now-playing", it, server, token) }
+        val next = tracks.getOrNull(player.nextMediaItemIndex)
+        if (next != null && server != CarLibrary.OFFLINE) Downloads.prepareNext(service, server, next, token)
     }
 
     private fun follow() {
