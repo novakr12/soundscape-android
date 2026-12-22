@@ -481,6 +481,7 @@ class DownloadsActivity : AppCompatActivity() {
                         layoutParams = fullWidth
                         minHeight = dp(40)
                         gravity = Gravity.CENTER_VERTICAL
+                        showTouches()
                     }
                     SongHolder(song)
                 }
@@ -613,7 +614,7 @@ class DownloadsActivity : AppCompatActivity() {
     private fun text(value: String, size: Float, bold: Boolean = false, muted: Boolean = false) = TextView(this).apply {
         text = value
         setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
-        setTextColor(ContextCompat.getColor(context, if (muted) R.color.muted else R.color.text))
+        setTextColor(if (muted) AppAccent.currentMutedColor(context) else AppAccent.currentTextColor(context))
         if (bold) setTypeface(typeface, Typeface.BOLD)
         setPadding(0, dp(4), 0, dp(4))
     }

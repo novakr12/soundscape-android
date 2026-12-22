@@ -79,6 +79,7 @@ object LocalLibraryStore {
         } finally {
             runCatching { retriever.release() }
         }
+        if (folders(app) != activeFolders) return scan(app)
         val sorted = collected.sortedWith(
             compareBy<LocalEntry>(
                 { it.track.artist.lowercase(Locale.ROOT) },

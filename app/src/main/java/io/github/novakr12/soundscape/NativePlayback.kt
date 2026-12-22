@@ -493,15 +493,8 @@ internal class NativePlayback(
         val index = player.currentMediaItemIndex
         val track = tracks.getOrNull(index)
         val length = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }?.let { it / 1000.0 } ?: track?.duration
-        val going = player.playWhenReady &&
-            player.playbackState != Player.STATE_ENDED &&
-            player.playbackState != Player.STATE_IDLE
+        val going = player.isGoing
         val loading = going && player.playbackState == Player.STATE_BUFFERING
-        val repeat = when (player.repeatMode) {
-            Player.REPEAT_MODE_ALL -> "all"
-            Player.REPEAT_MODE_ONE -> "one"
-            else -> "off"
-        }
         val upNext = if (index >= 0 && index + 1 < tracks.size) {
             tracks.subList(index + 1, minOf(tracks.size, index + 1 + Remote.MOST_UP_NEXT)).toList()
         } else {
@@ -513,7 +506,7 @@ internal class NativePlayback(
             time = player.currentPosition / 1000.0,
             duration = length,
             volume = volume,
-            repeat = repeat,
+            repeat = player.repeatName,
             upNext = upNext,
             shuffle = unshuffled != null,
             sleep = sleep.snapshot(SystemClock.elapsedRealtime()),
@@ -525,17 +518,12 @@ internal class NativePlayback(
         if (server == CarLibrary.OFFLINE || tracks.isEmpty() || tracks.any { LocalLibrary.isLocalTrackId(it.trackId) }) return null
         val index = player.currentMediaItemIndex
         if (index !in tracks.indices) return null
-        val repeat = when (player.repeatMode) {
-            Player.REPEAT_MODE_ALL -> "all"
-            Player.REPEAT_MODE_ONE -> "one"
-            else -> "off"
-        }
         return SavedQueue(
             server = server,
             tracks = tracks.toList(),
             position = index,
             time = player.currentPosition.coerceAtLeast(0L) / 1000.0,
-            repeat = repeat,
+            repeat = player.repeatName,
             shuffle = unshuffled != null,
             unshuffled = unshuffled?.toList(),
         )
@@ -564,8 +552,7 @@ internal class NativePlayback(
                 restoreVolumeOnResume = false
                 if (sleep.cancelFade()) service.main.removeCallbacks(sleepFadeTick)
                 player.volume = volumeAt(player.currentMediaItemIndex)
-                if (player.playbackState == Player.STATE_IDLE) player.prepare()
-                player.play()
+                player.playOrRestart()
             }
             RemoteCommand.Pause -> {
                 if (sleep.cancelFade()) {
@@ -574,7 +561,7 @@ internal class NativePlayback(
                 }
                 player.pause()
             }
-            RemoteCommand.Toggle -> obey(if (player.playWhenReady) RemoteCommand.Pause else RemoteCommand.Play)
+            RemoteCommand.Toggle -> obey(if (player.isGoing) RemoteCommand.Pause else RemoteCommand.Play)
             RemoteCommand.Next -> if (player.hasNextMediaItem()) {
                 if (player.playbackState == Player.STATE_IDLE) player.prepare()
                 player.seekToNextMediaItem()
@@ -760,4 +747,22 @@ internal class NativePlayback(
         const val MAX_CONSECUTIVE_ERRORS = 3
         const val MAX_HISTORY = 100
     }
+}
+
+internal val Player.isGoing: Boolean
+    get() = playWhenReady && playbackState != Player.STATE_ENDED && playbackState != Player.STATE_IDLE
+
+private val Player.repeatName: String
+    get() = when (repeatMode) {
+        Player.REPEAT_MODE_ALL -> "all"
+        Player.REPEAT_MODE_ONE -> "one"
+        else -> "off"
+    }
+
+internal fun Player.playOrRestart() {
+    when (playbackState) {
+        Player.STATE_IDLE -> prepare()
+        Player.STATE_ENDED -> seekToDefaultPosition()
+    }
+    play()
 }

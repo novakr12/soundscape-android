@@ -565,6 +565,7 @@ class LocalMusicActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(12), 0, dp(12))
+                showTouches()
             }
             val titleView = text("", 16f, bold = true)
             val subtitleView = text("", 13f, muted = true)
