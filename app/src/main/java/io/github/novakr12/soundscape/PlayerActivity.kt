@@ -428,11 +428,8 @@ class PlayerActivity : AppCompatActivity() {
                 val currentUrl = currentPageUrl ?: view.url
                 if (request.isForMainFrame && (currentUrl == null || Server.isOwnPage(server, currentUrl))) {
                     Bridge.readToken(server, address)?.let { (token, user) ->
-                        val settings = Settings(this@PlayerActivity).apply {
-                            this.token = token
-                            this.user = user
-                            lastNotification = null
-                        }
+                        val settings = Settings(this@PlayerActivity)
+                        settings.connectAs(token, user)
                         if (settings.notifications) startNotifications()
                         pageBridge.nameThisDevice(web, server)
                         pageBridge.listenToPage(web, server)

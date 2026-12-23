@@ -127,6 +127,21 @@ class AndroidLifecycleAndIpcTest {
     }
 
     @Test
+    fun pinnedDownloadsStayWithTheAccountThatPinnedThem() {
+        val settings = Settings.local(context)
+        settings.server = "https://a.b"
+        settings.connectAs("t1", "ana")
+        settings.autoSyncLoved = true
+        settings.forgetConnection()
+        settings.connectAs("t2", "ana")
+        assertTrue(settings.autoSyncLoved)
+        settings.forgetConnection()
+        settings.connectAs("t3", "ben")
+        assertFalse(settings.autoSyncLoved)
+        assertEquals("ben", settings.user)
+    }
+
+    @Test
     fun appBridgeProviderClearsSavedQueueFile() {
         val server = "https://music.example.com"
         val controller = Robolectric.buildContentProvider(AppBridgeProvider::class.java)

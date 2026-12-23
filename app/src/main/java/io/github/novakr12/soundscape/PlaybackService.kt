@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceBitmapLoader
@@ -415,7 +416,11 @@ class PlaybackService : MediaLibraryService() {
     }
 
     fun takeOver(state: PageState, server: String, token: String, readAt: Long) {
-        if (destroyed || native != null || state.remote != null) return
+        if (destroyed || state.remote != null) return
+        native?.let {
+            if (it.live || it.fromPage || it.player.playbackState != Player.STATE_IDLE) return
+            stopNative(saveQueue = false)
+        }
         start(state, server, token, fromPage = true, catchUp = state.playing).since =
             Bridge.readMoment(readAt, SystemClock.elapsedRealtime())
     }

@@ -159,9 +159,23 @@ class Settings private constructor(context: Context, private val local: Boolean)
         get() = getBoolean(ASKED, false)
         set(value) = putBoolean(ASKED, value)
 
+    fun connectAs(newToken: String, newUser: String) {
+        val before = user?.let { "$it@$server" } ?: getString(DOWNLOADS_OWNER)
+        if (before != null && before != "$newUser@$server") {
+            pinnedDownloads = emptyList()
+            autoSyncLoved = false
+            lastDownloadSync = 0L
+        }
+        token = newToken
+        user = newUser
+        lastNotification = null
+    }
+
     fun forgetConnection() {
         if (!local && AppBridgeProvider.call(app, AppBridgeProvider.METHOD_PREF_FORGET_CONNECTION) != null) return
+        val owner = user?.let { "$it@$server" }
         stored.edit {
+            owner?.let { putString(DOWNLOADS_OWNER, it) }
             remove(TOKEN)
             remove(USER)
             remove(ASKED)
@@ -337,6 +351,7 @@ class Settings private constructor(context: Context, private val local: Boolean)
         internal val QUALITIES = setOf(0, 160, 128)
         private const val AUTO_SYNC_LOVED = "auto_sync_loved"
         private const val PINNED_DOWNLOADS = "pinned_downloads"
+        private const val DOWNLOADS_OWNER = "downloads_owner"
         private const val LAST_DOWNLOAD_SYNC = "last_download_sync"
         private const val LOCAL_FOLDERS = "local_folders"
         private const val DEVICE_ID = "device_id"
