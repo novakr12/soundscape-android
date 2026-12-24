@@ -13,6 +13,74 @@ class QueueOpsTest {
         BridgeTrack(id, songId, "Song $id", "Band", "Album", "/api/cover/$id", 180.0, 0.9)
 
     @Test
+    fun waitsWhenTheServerIsAway() {
+        assertEquals(
+            AfterError.WAIT,
+            QueueOps.afterError(
+                serverAway = true,
+                wantsToPlay = false,
+                nextOnPhone = false,
+                hasNext = true,
+                errorsInARow = 0,
+            ),
+        )
+        assertEquals(
+            AfterError.SKIP,
+            QueueOps.afterError(
+                serverAway = true,
+                wantsToPlay = true,
+                nextOnPhone = true,
+                hasNext = true,
+                errorsInARow = 0,
+            ),
+        )
+        assertEquals(
+            AfterError.WAIT,
+            QueueOps.afterError(
+                serverAway = true,
+                wantsToPlay = false,
+                nextOnPhone = true,
+                hasNext = true,
+                errorsInARow = 1,
+            ),
+        )
+    }
+
+    @Test
+    fun skipsABrokenSongAndStopsAfterThree() {
+        assertEquals(
+            AfterError.SKIP,
+            QueueOps.afterError(
+                serverAway = false,
+                wantsToPlay = true,
+                nextOnPhone = false,
+                hasNext = true,
+                errorsInARow = 0,
+            ),
+        )
+        assertEquals(
+            AfterError.STOP,
+            QueueOps.afterError(
+                serverAway = false,
+                wantsToPlay = true,
+                nextOnPhone = false,
+                hasNext = true,
+                errorsInARow = 3,
+            ),
+        )
+        assertEquals(
+            AfterError.STOP,
+            QueueOps.afterError(
+                serverAway = false,
+                wantsToPlay = true,
+                nextOnPhone = false,
+                hasNext = false,
+                errorsInARow = 0,
+            ),
+        )
+    }
+
+    @Test
     fun removesAndMovesUpcomingTracksSafely() {
         val list = listOf(track("1"), track("2"), track("3"), track("4"))
         val unshuffled = listOf(track("3"), track("4"), track("2"))

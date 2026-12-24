@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.View
 import android.view.ViewGroup
@@ -21,6 +20,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -33,6 +33,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import java.util.concurrent.RejectedExecutionException
 
@@ -66,13 +67,11 @@ class PlayerActivity : AppCompatActivity() {
             followPage()
             if (visible || (!pageBridge.pageNative && pagePlaying)) {
                 main.postDelayed(this, PAGE_TICK_MS)
-            } else if (!pageBridge.pageNative && !serviceClient.nativePlaying && canPlayInBackground()) {
-                main.postDelayed(this, BACKGROUND_TICK_MS)
             }
         }
     }
 
-    private fun canPlayInBackground() = Settings(this).let { it.backgroundPlayback && it.token != null }
+    private val ownDeviceId by lazy { Settings(this).deviceId }
 
     private fun isWebReady() = !isDestroyed && !webDestroyed && ::web.isInitialized
 
@@ -110,12 +109,10 @@ class PlayerActivity : AppCompatActivity() {
         server = saved
         serviceClient = PlaybackServiceClient(
             context = this,
-            main = main,
             host = object : PlaybackServiceClient.Host {
                 override fun isAlive() = !isDestroyed
                 override fun isVisible() = visible
                 override fun isResumed() = resumed
-                override fun isPageNative() = pageBridge.pageNative
                 override fun isWebReady() = this@PlayerActivity.isWebReady()
                 override fun currentServer() = server
                 override fun evalJs(script: String, callback: ((String?) -> Unit)?) =
@@ -160,10 +157,7 @@ class PlayerActivity : AppCompatActivity() {
         matchBarsToTheme()
         setUpWeb()
         findViewById<Button>(R.id.retry).setOnClickListener {
-            if (!webDestroyed && ::web.isInitialized) {
-                trouble.visibility = View.GONE
-                web.reload()
-            }
+            if (!webDestroyed && ::web.isInitialized) retry()
         }
         findViewById<Button>(R.id.play_downloads).setOnClickListener {
             startActivity(Intent(this, DownloadsActivity::class.java))
@@ -200,6 +194,16 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun retry() {
+        trouble.visibility = View.GONE
+        web.reload()
+    }
+
+    private fun showTrouble(problem: CharSequence) {
+        findViewById<TextView>(R.id.trouble_detail).text = getString(R.string.trouble_detail, server, problem)
+        trouble.visibility = View.VISIBLE
+    }
+
     private fun firstPage(intent: Intent?): String {
         val settings = Settings(this)
         if (intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
@@ -220,14 +224,20 @@ class PlayerActivity : AppCompatActivity() {
         setIntent(intent)
         val known = intent.action == ACTION_OPEN ||
             intent.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH
-        if (known && ::web.isInitialized && !webDestroyed) {
+        if (!::web.isInitialized || webDestroyed) return
+        if (known) {
+            trouble.visibility = View.GONE
             web.loadUrl(firstPage(intent))
+        } else if (trouble.isVisible && Settings(this).server == server) {
+            retry()
         }
     }
 
     override fun onStart() {
         super.onStart()
         visible = true
+        val app = applicationContext
+        onWorker { Downloads.resume(app) }
         if (!webDestroyed && ::web.isInitialized) {
             web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         }
@@ -275,7 +285,6 @@ class PlayerActivity : AppCompatActivity() {
     override fun onStop() {
         visible = false
         serviceClient.watchSpectrum()
-        serviceClient.handOverToPhone()
         waiveRendererIfIdle()
         super.onStop()
     }
@@ -308,13 +317,14 @@ class PlayerActivity : AppCompatActivity() {
         if (visible) {
             pageBridge.followVisible(web, server, currentPageUrl)
         }
-        if (pageBridge.pageNative) return
-        if (serviceClient.syncStatusIfDetached()) {
-            pagePlaying = false
-            serviceClient.maybeHandBackIfActive()
+        if (pageBridge.pageNative) {
+            if (visible) followDevice()
             return
         }
-        val asked = SystemClock.elapsedRealtime()
+        if (serviceClient.syncStatusIfDetached()) {
+            pagePlaying = false
+            return
+        }
         web.evaluateJavascript(Bridge.READ) { result ->
             if (!isWebReady()) return@evaluateJavascript
             val state = Bridge.parse(result)
@@ -322,13 +332,16 @@ class PlayerActivity : AppCompatActivity() {
             pagePlaying = state?.playing == true
             serviceClient.sendShowPage(state)
             if (pagePlaying) serviceClient.connect()
-            if (pagePlaying && state != null && state.remote == null && !visible && canPlayInBackground()) {
-                Settings(this).token?.let { token -> serviceClient.sendTakeOver(state, server, token, asked) }
-            }
             if (pagePlaying && !wasPlaying && !visible) {
                 main.removeCallbacks(tick)
                 main.postDelayed(tick, PAGE_TICK_MS)
             }
+        }
+    }
+
+    private fun followDevice() {
+        web.evaluateJavascript(Bridge.FOLLOWED) { result ->
+            if (isWebReady() && visible) serviceClient.followDevice(Bridge.followed(result, ownDeviceId))
         }
     }
 
@@ -378,6 +391,7 @@ class PlayerActivity : AppCompatActivity() {
         if (immersiveFullscreen) {
             setFullscreen(false)
         } else if (!webDestroyed && ::web.isInitialized && web.canGoBack()) {
+            trouble.visibility = View.GONE
             web.goBack()
         } else {
             moveTaskToBack(true)
@@ -453,6 +467,9 @@ class PlayerActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 if (!webDestroyed && view === web) {
                     currentPageUrl = url
+                    view.evaluateJavascript(Bridge.OFFLINE_PAGE) {
+                        if (isWebReady() && it == "true") showTrouble("HTTP 503")
+                    }
                 }
                 CookieManager.getInstance().flush()
             }
@@ -470,10 +487,15 @@ class PlayerActivity : AppCompatActivity() {
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (!request.isForMainFrame) return
-                findViewById<TextView>(R.id.trouble_detail).text =
-                    getString(R.string.trouble_detail, server, error.description)
-                trouble.visibility = View.VISIBLE
+                if (request.isForMainFrame) showTrouble(error.description)
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView,
+                request: WebResourceRequest,
+                response: WebResourceResponse,
+            ) {
+                if (request.isForMainFrame && Server.isAway(response.statusCode)) showTrouble("HTTP ${response.statusCode}")
             }
         }
         web.webChromeClient = object : WebChromeClient() {
@@ -554,6 +576,5 @@ class PlayerActivity : AppCompatActivity() {
         const val EXTRA_PAGE = "page"
         private const val PAGE_TICK_MS = 1000L
         private const val FOLLOW_SOON_MS = 500L
-        private const val BACKGROUND_TICK_MS = 5000L
     }
 }

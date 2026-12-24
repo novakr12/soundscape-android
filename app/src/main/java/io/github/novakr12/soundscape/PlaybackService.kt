@@ -6,18 +6,16 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import androidx.annotation.OptIn
-import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -75,6 +73,11 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    private var followed: RemoteWatch? = null
+    private var followedId: String? = null
+    private var followedPlays: Boolean? = null
+    private val stopFollowing = Runnable { followDevice(null) }
+
     @Volatile
     internal var native: NativePlayback? = null
 
@@ -82,19 +85,14 @@ class PlaybackService : MediaLibraryService() {
     internal var destroyed = false
 
     val playingNatively: Boolean get() = native?.live == true
-    val playingForPage: Boolean
-        get() {
-            val running = native ?: return false
-            return running.live && running.fromPage
-        }
 
     override fun onCreate() {
         super.onCreate()
         equalizer.update(Settings(this).equalizer)
         pagePlayer = PagePlayer(
             Looper.getMainLooper(),
-            send = ::sendRunInPage,
-            busy = { native != null },
+            send = ::steerPage,
+            busy = { native != null && followed == null },
             onItems = ::playFromCar,
             where = { name -> getString(R.string.playing_on, name) },
         )
@@ -128,17 +126,9 @@ class PlaybackService : MediaLibraryService() {
                 showPage(state, server)
                 SessionResult(SessionResult.RESULT_SUCCESS)
             }
-            PlaybackBridge.ACTION_TAKE_OVER -> {
-                val state = Bridge.parse(args.getString(PlaybackBridge.KEY_STATE_JSON))
-                val server = args.getString(PlaybackBridge.KEY_SERVER)
-                if (state == null || server.isNullOrEmpty()) {
-                    SessionResult(SessionError.ERROR_BAD_VALUE)
-                } else {
-                    val token = args.getString(PlaybackBridge.KEY_TOKEN) ?: ""
-                    val readAt = args.getLong(PlaybackBridge.KEY_READ_AT, SystemClock.elapsedRealtime())
-                    takeOver(state, server, token, readAt)
-                    SessionResult(SessionResult.RESULT_SUCCESS)
-                }
+            PlaybackBridge.ACTION_FOLLOW_DEVICE -> {
+                followDevice(args.getString(PlaybackBridge.KEY_DEVICE_ID))
+                SessionResult(SessionResult.RESULT_SUCCESS)
             }
             PlaybackBridge.ACTION_OBEY_PAGE -> {
                 val item = args.getString(PlaybackBridge.KEY_COMMAND_JSON)
@@ -172,27 +162,6 @@ class PlaybackService : MediaLibraryService() {
                     playDownloads(tracks, index)
                     SessionResult(SessionResult.RESULT_SUCCESS)
                 }
-            }
-            PlaybackBridge.ACTION_HAND_BACK_STATE -> {
-                val back = handBackState()
-                SessionResult(
-                    SessionResult.RESULT_SUCCESS,
-                    Bundle().apply {
-                        back?.let { putString(PlaybackBridge.KEY_HAND_BACK_JSON, PlaybackCodecs.encodeHandBack(it)) }
-                    },
-                )
-            }
-            PlaybackBridge.ACTION_HAND_BACK_START -> {
-                startHandBack()
-                SessionResult(SessionResult.RESULT_SUCCESS)
-            }
-            PlaybackBridge.ACTION_HAND_BACK_ABANDON -> {
-                abandonHandBack()
-                SessionResult(SessionResult.RESULT_SUCCESS)
-            }
-            PlaybackBridge.ACTION_HAND_BACK_FINISH -> {
-                finishHandBack()
-                SessionResult(SessionResult.RESULT_SUCCESS)
             }
             PlaybackBridge.ACTION_WATCH_SPECTRUM -> {
                 watchSpectrum(args.getBoolean(PlaybackBridge.KEY_ON))
@@ -252,26 +221,8 @@ class PlaybackService : MediaLibraryService() {
             PlaybackBridge.EVENT_NATIVE_STATE,
             Bundle().apply {
                 putBoolean(PlaybackBridge.KEY_PLAYING_NATIVELY, playingNatively)
-                putBoolean(PlaybackBridge.KEY_PLAYING_FOR_PAGE, playingForPage)
             },
         )
-    }
-
-    internal fun requestReadPage(reply: (PageState?) -> Unit) {
-        if (destroyed) {
-            reply(null)
-            return
-        }
-        val target = pageController()
-        if (target == null) {
-            reply(null)
-            return
-        }
-        val future = session.sendCustomCommand(target, PlaybackBridge.EVENT_READ_PAGE, Bundle.EMPTY)
-        future.addListener({
-            val raw = runCatching { future.get().extras.getString(PlaybackBridge.KEY_STATE_JSON) }.getOrNull()
-            reply(Bridge.parse(raw))
-        }, ContextCompat.getMainExecutor(this))
     }
 
     fun showPage(state: PageState?, server: String) {
@@ -285,14 +236,52 @@ class PlaybackService : MediaLibraryService() {
     }
 
     fun stopNative(saveQueue: Boolean = true) {
-        handingBack = false
         val running = native ?: return
         native = null
-        if (::session.isInitialized && ::pagePlayer.isInitialized && session.player === running.player) {
-            session.player = pagePlayer
-        }
+        choosePlayer()
         running.release(saveQueue = saveQueue)
         sendNativeState()
+    }
+
+    internal fun choosePlayer() {
+        if (destroyed || !::session.isInitialized) return
+        val phone = native?.player
+        val elsewhere = followed != null && pagePlayer.shown != null && phone?.playWhenReady != true
+        val wanted = if (phone == null || elsewhere) pagePlayer else phone
+        if (session.player !== wanted) session.player = wanted
+    }
+
+    private fun steerPage(name: String, value: Double?) {
+        followed?.command(name, value) ?: sendRunInPage(Bridge.command(name, value))
+    }
+
+    fun followDevice(id: String?) {
+        if (destroyed || id == followedId) return
+        main.removeCallbacks(stopFollowing)
+        followed?.stop()
+        followed = null
+        followedId = null
+        followedPlays = null
+        pagePlayer.show(null, "")
+        val settings = Settings(this)
+        val server = settings.server
+        val token = settings.token
+        if (id != null && server != null && token != null) {
+            followedId = id
+            followed = RemoteWatch(server, token, id) { showFollowed(it, server) }.also { it.start() }
+        }
+        choosePlayer()
+    }
+
+    private fun showFollowed(state: PageState?, server: String) {
+        val playing = state?.playing == true
+        if (playing || followedPlays != false) {
+            main.removeCallbacks(stopFollowing)
+            main.postDelayed(stopFollowing, if (playing) FOLLOWED_LOST_AFTER_MS else FOLLOWED_QUIET_FOR_MS)
+        }
+        followedPlays = playing
+        pagePlayer.show(state, server)
+        choosePlayer()
     }
 
     fun clearLibrary() {
@@ -328,8 +317,6 @@ class PlaybackService : MediaLibraryService() {
             ),
             server = server,
             token = token,
-            fromPage = false,
-            catchUp = false,
             playWhenReady = false,
             restored = true,
             savedUnshuffled = saved.unshuffled,
@@ -415,16 +402,6 @@ class PlaybackService : MediaLibraryService() {
         return null
     }
 
-    fun takeOver(state: PageState, server: String, token: String, readAt: Long) {
-        if (destroyed || state.remote != null) return
-        native?.let {
-            if (it.live || it.fromPage || it.player.playbackState != Player.STATE_IDLE) return
-            stopNative(saveQueue = false)
-        }
-        start(state, server, token, fromPage = true, catchUp = state.playing).since =
-            Bridge.readMoment(readAt, SystemClock.elapsedRealtime())
-    }
-
     fun obeyPage(command: RemoteCommand) {
         if (destroyed) return
         native?.let {
@@ -440,7 +417,7 @@ class PlaybackService : MediaLibraryService() {
         val server = settings.server ?: return
         val volume = settings.volume ?: pagePlayer.shown?.volume ?: DEFAULT_VOLUME
         val state = PageState(take.tracks, take.position, take.time, null, take.playing, volume, "off")
-        start(state, server, settings.token.orEmpty(), fromPage = false, playWhenReady = take.playing)
+        start(state, server, settings.token.orEmpty(), playWhenReady = take.playing)
         tellPage()
     }
 
@@ -471,7 +448,7 @@ class PlaybackService : MediaLibraryService() {
         val settings = Settings(this)
         val volume = settings.volume ?: pagePlayer.shown?.volume ?: DEFAULT_VOLUME
         val state = PageState(tracks, at.coerceIn(tracks.indices), 0.0, null, true, volume, "off")
-        start(state, settings.server ?: OFFLINE, settings.token.orEmpty(), fromPage = false)
+        start(state, settings.server ?: OFFLINE, settings.token.orEmpty())
     }
 
     private fun playFromCar(items: List<MediaItem>, index: Int, positionMs: Long) {
@@ -489,19 +466,17 @@ class PlaybackService : MediaLibraryService() {
         val token = settings.token.orEmpty()
         val volume = settings.volume ?: pagePlayer.shown?.volume ?: DEFAULT_VOLUME
         sendRunInPage(Bridge.command("pause"))
-        start(PageState(tracks, at, time, null, true, volume, "off"), server, token, fromPage = false).replaced = true
+        start(PageState(tracks, at, time, null, true, volume, "off"), server, token)
     }
 
     private fun start(
         state: PageState,
         server: String,
         token: String,
-        fromPage: Boolean,
-        catchUp: Boolean = false,
         playWhenReady: Boolean = true,
         restored: Boolean = false,
         savedUnshuffled: List<BridgeTrack>? = null,
-    ): NativePlayback {
+    ) {
         val sink = DefaultAudioSink.Builder(this)
             .setAudioProcessors(arrayOf(equalizer))
             .build()
@@ -537,70 +512,41 @@ class PlaybackService : MediaLibraryService() {
             .build()
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(Downloads.playing(this)))
-            .setAudioAttributes(MUSIC, !catchUp)
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(this)
+                    .setDataSourceFactory(Downloads.playing(this))
+                    .setLoadErrorHandlingPolicy(
+                        PatientRetries({ native?.waitingUntil ?: 0L }) { error ->
+                            native?.badStatus = error is HttpDataSource.InvalidResponseCodeException
+                        },
+                    ),
+            )
+            .setAudioAttributes(MUSIC, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         player.setMediaItems(itemsFor(server, state.tracks), state.position, (state.time * 1000).toLong())
         player.repeatMode = Bridge.repeatMode(state.repeat)
-        val running = NativePlayback(this, player, state, server, token, fromPage)
+        val running = NativePlayback(this, player, state, server, token)
         if (restored) {
             running.unshuffled = savedUnshuffled
         }
         native = running
         player.addListener(running)
-        player.volume = if (catchUp) 0f else running.volumeAt(state.position)
-        if (!fromPage) session.player = player
+        player.volume = running.volumeAt(state.position)
+        choosePlayer()
         if (!restored) {
             player.prepare()
             if (Settings(this).shuffle) running.setShuffle(true)
         }
-        running.syncing = catchUp
-        running.since = SystemClock.elapsedRealtime()
         player.playWhenReady = playWhenReady
-        if (fromPage) main.postDelayed({ if (native === running && !running.live) giveUp(running) }, TAKE_OVER_WITHIN_MS)
-        return running
-    }
-
-    @Volatile
-    var handingBack = false
-        private set
-
-    fun handBackState(): HandBack? {
-        if (handingBack) return null
-        val running = native?.takeIf { it.live } ?: return null
-        val player = running.player
-        return HandBack(
-            player.currentMediaItemIndex,
-            player.currentPosition / 1000.0,
-            player.playWhenReady,
-            running.tracks.takeIf { running.replaced },
-            System.currentTimeMillis().takeIf { player.isPlaying },
-        )
-    }
-
-    fun startHandBack() {
-        handingBack = true
-    }
-
-    fun abandonHandBack() {
-        handingBack = false
-    }
-
-    fun finishHandBack() {
-        stopNative()
     }
 
     internal fun itemsFor(server: String, tracks: List<BridgeTrack>) =
         tracks.map { CarLibrary.playableItem(this, server, it) }
 
-    internal fun giveUp(running: NativePlayback) {
-        if (native !== running) return
-        stopNative()
-    }
-
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (::pagePlayer.isInitialized) followDevice(null)
         if (!playingNatively || native?.player?.playWhenReady != true) {
             if (::pagePlayer.isInitialized) pagePlayer.show(null, "")
             stopSelf()
@@ -611,6 +557,8 @@ class PlaybackService : MediaLibraryService() {
         destroyed = true
         spectrum.on = false
         main.removeCallbacksAndMessages(null)
+        followed?.stop()
+        followed = null
         val running = native
         native = null
         running?.release(notify = false)
@@ -685,7 +633,8 @@ class PlaybackService : MediaLibraryService() {
 
     companion object {
         private const val SPECTRUM_TICK_MS = 16L
-        private const val TAKE_OVER_WITHIN_MS = 12_000L
+        private const val FOLLOWED_LOST_AFTER_MS = 150_000L
+        private const val FOLLOWED_QUIET_FOR_MS = 10 * 60_000L
         private const val MAX_ARTWORK_DIM_PX = 512
         private const val EXO_TARGET_BUFFER_BYTES = 4 * 1024 * 1024
         internal val MUSIC: AudioAttributes =

@@ -21,7 +21,6 @@ internal class AppSettingsActions(
             version = BuildConfig.VERSION_NAME,
             connected = snap.connected,
             user = snap.user,
-            backgroundPlayback = snap.backgroundPlayback,
             notifications = snap.notifications,
             notificationsAllowed = NoticeWorker.allowed(activity),
             downloadsWifiOnly = snap.downloadsWifiOnly,
@@ -42,7 +41,6 @@ internal class AppSettingsActions(
         val settings = Settings(activity)
         when (command) {
             is SettingsCommand.Option -> when (command.name) {
-                SettingsPage.OPTION_BACKGROUND -> settings.backgroundPlayback = command.value
                 SettingsPage.OPTION_WIFI -> Downloads.setWifiOnly(activity, command.value)
                 SettingsPage.OPTION_RECAP -> settings.weeklyRecap = command.value
                 SettingsPage.OPTION_STREAK -> settings.streakReminder = command.value

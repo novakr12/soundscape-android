@@ -17,7 +17,7 @@ import kotlin.math.abs
 @OptIn(UnstableApi::class)
 class PagePlayer(
     looper: Looper,
-    private val send: (String) -> Unit,
+    private val send: (String, Double?) -> Unit,
     private val busy: () -> Boolean,
     private val onItems: (List<MediaItem>, Int, Long) -> Unit,
     private val where: (String) -> String,
@@ -25,6 +25,7 @@ class PagePlayer(
     private var page: PageState? = null
     private var server = ""
     private var updatedAtMs = 0L
+    private var readAtMs = 0L
 
     fun show(state: PageState?, server: String) {
         val next = state?.let { Bridge.lockScreen(it, where) }
@@ -34,6 +35,7 @@ class PagePlayer(
         val notify = !(next == null && prev == null) &&
             !(next != null && prev != null && this.server == server && sameSessionState(prev, next, now))
         page = next
+        readAtMs = now
         this.server = server
         if (!notify) return
         updatedAtMs = now
@@ -60,6 +62,12 @@ class PagePlayer(
     }
 
     val shown: PageState? get() = page
+
+    private fun timeNow(state: PageState): Double {
+        if (!state.playing) return state.time
+        val moved = state.time + (SystemClock.elapsedRealtime() - readAtMs).coerceAtLeast(0L) / 1000.0
+        return state.duration?.let { minOf(moved, maxOf(it, state.time)) } ?: moved
+    }
 
     override fun getState(): State {
         val commands = Player.Commands.Builder()
@@ -90,7 +98,7 @@ class PagePlayer(
                 .setIsSeekable(length != null)
                 .build()
         }
-        val positionMs = (state.time * 1000).toLong()
+        val positionMs = (timeNow(state) * 1000).toLong()
         return State.Builder()
             .setAvailableCommands(commands)
             .setPlaylist(items)
@@ -135,8 +143,9 @@ class PagePlayer(
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         if (busy()) return Futures.immediateVoidFuture()
-        send(Bridge.command(if (playWhenReady) "play" else "pause"))
-        page = page?.copy(playing = playWhenReady)
+        send(if (playWhenReady) "play" else "pause", null)
+        page = page?.let { it.copy(time = timeNow(it), playing = playWhenReady) }
+        readAtMs = SystemClock.elapsedRealtime()
         return Futures.immediateVoidFuture()
     }
 
@@ -144,20 +153,20 @@ class PagePlayer(
         val state = page ?: return Futures.immediateVoidFuture()
         if (state.remote == null && mediaItemIndex in state.tracks.indices) {
             page = state.copy(position = mediaItemIndex, time = positionMs.coerceAtLeast(0) / 1000.0, duration = null)
+            readAtMs = SystemClock.elapsedRealtime()
         } else if (state.remote != null && mediaItemIndex == state.position) {
             page = state.copy(time = positionMs.coerceAtLeast(0) / 1000.0)
             updatedAtMs = SystemClock.elapsedRealtime()
+            readAtMs = updatedAtMs
         }
-        val command = when {
+        when {
             seekCommand == Player.COMMAND_SEEK_TO_NEXT || seekCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM ->
-                Bridge.command("next")
+                send("next", null)
             mediaItemIndex != state.position &&
                 (seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS || seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) ->
-                Bridge.command("previous")
-            mediaItemIndex == state.position -> Bridge.command("seek", positionMs.coerceAtLeast(0) / 1000.0)
-            else -> null
+                send("previous", null)
+            mediaItemIndex == state.position -> send("seek", positionMs.coerceAtLeast(0) / 1000.0)
         }
-        command?.let(send)
         return Futures.immediateVoidFuture()
     }
 

@@ -67,4 +67,16 @@ class ServerTest {
         assertFalse(Server.opensOutside("javascript:alert(1)"))
         assertFalse(Server.opensOutside("not a link"))
     }
+
+    @Test
+    fun tellsAnAbsentServerFromItsOwnErrors() {
+        assertTrue(Server.isAway(502))
+        assertTrue(Server.isAway(503))
+        assertTrue(Server.isAway(504))
+        assertTrue(Server.isAway(530))
+        assertFalse(Server.isAway(200))
+        assertFalse(Server.isAway(401))
+        assertFalse(Server.isAway(404))
+        assertFalse(Server.isAway(500))
+    }
 }

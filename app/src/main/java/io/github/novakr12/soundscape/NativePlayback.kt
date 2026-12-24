@@ -1,36 +1,33 @@
 package io.github.novakr12.soundscape
 
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import java.io.IOException
 
 @OptIn(UnstableApi::class)
 internal class NativePlayback(
     private val service: PlaybackService,
     val player: ExoPlayer,
-    val state: PageState,
+    state: PageState,
     val server: String,
     val token: String,
-    val fromPage: Boolean,
 ) : Player.Listener {
     @Volatile
     var live = false
-    var syncing = false
-    var since = 0L
-    private var pageTime = state.time
-    private var refined = false
-    private var refining = false
-    private var settledSince: Long? = null
     var tracks = state.tracks
-    var replaced = false
     private var volume = state.volume
     private var link: RemoteLink? = null
     private var heard = 0.0
@@ -43,6 +40,18 @@ internal class NativePlayback(
     var unshuffled: List<BridgeTrack>? = null
     private var mutatingTimeline = false
     private var consecutiveErrors = 0
+
+    @Volatile
+    var waitingUntil = 0L
+        private set
+
+    @Volatile
+    var badStatus = false
+    private var answersSince = 0L
+    private var songIsBroken = false
+    private val askAgain = Runnable { askServer() }
+    private val network = service.getSystemService(ConnectivityManager::class.java)
+    private var networkBack: ConnectivityManager.NetworkCallback? = null
     private val sleep = SleepClock()
     private var restoreVolumeOnResume = false
     private var lastQueueSaveAt = 0L
@@ -54,7 +63,10 @@ internal class NativePlayback(
                 service.main.removeCallbacks(sleepFadeTick)
                 service.main.post(sleepFadeTick)
             }
-            if (res.changed) changed()
+            if (res.changed) {
+                if (!res.fading && (waitingUntil != 0L || networkBack != null)) player.pause()
+                changed()
+            }
         }
     }
     private val sleepFadeTick = object : Runnable {
@@ -156,7 +168,6 @@ internal class NativePlayback(
         }
         tracks = updated
         unshuffled = unshuffled?.let { it + songs }
-        replaced = true
         mutatingTimeline = true
         try {
             player.addMediaItems(service.itemsFor(server, songs))
@@ -182,86 +193,10 @@ internal class NativePlayback(
         }
     }
 
-    private var syncStarted = 0L
-    private val sync = object : Runnable {
-        override fun run() {
-            keepInStep()
-        }
-    }
-
-    private fun keepInStep() {
-        if (!syncing || service.native !== this) return
-        val now = SystemClock.elapsedRealtime()
-        if (player.currentMediaItemIndex != state.position || now - syncStarted > SYNC_WITHIN_MS) {
-            finishSync()
-            return
-        }
-        val known = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }?.let { it / 1000.0 }
-        val page = Bridge.catchUp(pageTime, now - since, known ?: state.current.duration)
-        val behind = page - player.currentPosition / 1000.0
-        when {
-            Bridge.jumpNeeded(behind) -> {
-                player.seekTo(player.currentMediaItemIndex, (page * 1000).toLong())
-                settledSince = null
-            }
-            Bridge.inStep(behind) -> {
-                val settled = settledSince
-                when {
-                    player.playbackParameters.speed != 1f -> {
-                        player.playbackParameters = PlaybackParameters.DEFAULT
-                        settledSince = now
-                    }
-                    settled == null -> settledSince = now
-                    !refined -> askPageAgain()
-                    now - settled >= SETTLE_MS -> {
-                        finishSync()
-                        return
-                    }
-                }
-            }
-            else -> {
-                player.playbackParameters = PlaybackParameters(Bridge.nudge(behind))
-                settledSince = null
-            }
-        }
-        service.main.postDelayed(sync, SYNC_STEP_MS)
-    }
-
-    private fun askPageAgain() {
-        if (refining) return
-        refining = true
-        val asked = SystemClock.elapsedRealtime()
-        service.requestReadPage { fresh ->
-            if (service.native === this && syncing) {
-                val answered = SystemClock.elapsedRealtime()
-                if (fresh != null &&
-                    fresh.playing &&
-                    fresh.current.trackId == state.current.trackId &&
-                    answered - asked <= TRUSTED_READ_MS
-                ) {
-                    pageTime = fresh.time
-                    since = Bridge.readMoment(asked, answered)
-                }
-                refined = true
-                refining = false
-            }
-        }
-    }
-
-    private fun finishSync() {
-        syncing = false
-        service.main.removeCallbacks(sync)
-        player.playbackParameters = PlaybackParameters.DEFAULT
-        player.volume = volumeAt(player.currentMediaItemIndex)
-        player.setAudioAttributes(PlaybackService.MUSIC, true)
-        goLive()
-    }
-
     private fun goLive() {
         if (live || service.native !== this) return
         live = true
-        service.session.player = player
-        if (fromPage) service.sendRunInPage(Bridge.command("pause"))
+        service.choosePlayer()
         service.sendRunInPage(Remote.holdScript(true))
         service.sendNativeState()
         connect()
@@ -276,6 +211,9 @@ internal class NativePlayback(
             .coerceIn(0f, 1f)
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (playWhenReady) service.followDevice(null)
+        service.choosePlayer()
+        if (!playWhenReady) stopWaiting()
         if (playWhenReady && player.playbackState == Player.STATE_IDLE) {
             player.prepare()
         }
@@ -292,7 +230,10 @@ internal class NativePlayback(
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
-        if (isPlaying) consecutiveErrors = 0
+        if (isPlaying) {
+            consecutiveErrors = 0
+            stopWaiting()
+        }
         changed()
         if (live) {
             service.main.removeCallbacks(tick)
@@ -305,19 +246,11 @@ internal class NativePlayback(
             }
             return
         }
-        if (!isPlaying) return
-        if (!syncing) {
-            goLive()
-            return
-        }
-        if (syncStarted == 0L) {
-            syncStarted = SystemClock.elapsedRealtime()
-            service.main.post(sync)
-        }
+        if (isPlaying) goLive()
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-        pruneHistory()
+        stopWaiting()
         player.volume = volumeAt(player.currentMediaItemIndex)
         heard = 0.0
         before = null
@@ -359,6 +292,7 @@ internal class NativePlayback(
 
     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
         if (mutatingTimeline || reason != Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) return
+        if (player.playWhenReady) service.followDevice(null)
         val now = (0 until player.mediaItemCount).map {
             Car.trackFrom(player.getMediaItemAt(it).mediaMetadata.extras?.getString(CarLibrary.TRACK))
         }
@@ -372,7 +306,6 @@ internal class NativePlayback(
             return
         }
         tracks = known
-        replaced = true
         announced = -1
         unshuffled = null
         refilledAfter = null
@@ -384,12 +317,12 @@ internal class NativePlayback(
     }
 
     fun replace(next: List<BridgeTrack>, position: Int, time: Double, playing: Boolean) {
+        if (playing) service.followDevice(null)
         service.main.removeCallbacks(sleepFadeTick)
         service.main.removeCallbacks(restoreVolumeLater)
         restoreVolumeOnResume = false
         sleep.cancelFade()
         tracks = next
-        replaced = true
         announced = -1
         unshuffled = null
         refilledAfter = null
@@ -438,7 +371,6 @@ internal class NativePlayback(
             }
         }
         tracks = order
-        replaced = true
         changed()
         scheduleSaveQueue()
     }
@@ -609,7 +541,6 @@ internal class NativePlayback(
                 if (removed != null) {
                     tracks = removed.tracks
                     unshuffled = removed.unshuffled
-                    replaced = true
                     mutatingTimeline = true
                     try {
                         player.removeMediaItem(removed.targetIndex)
@@ -623,7 +554,6 @@ internal class NativePlayback(
                 val moved = QueueOps.moveUpcoming(tracks, player.currentMediaItemIndex, command.from, command.to)
                 if (moved != null) {
                     tracks = moved.tracks
-                    replaced = true
                     mutatingTimeline = true
                     try {
                         player.moveMediaItem(moved.fromIndex, moved.toIndex)
@@ -648,7 +578,6 @@ internal class NativePlayback(
                 val at = if (command.next) (player.currentMediaItemIndex + 1).coerceIn(0, count) else count
                 tracks = tracks.toMutableList().apply { add(at.coerceAtMost(size), command.track) }
                 unshuffled = unshuffled?.let { if (command.next) listOf(command.track) + it else it + command.track }
-                replaced = true
                 mutatingTimeline = true
                 try {
                     player.addMediaItem(at, CarLibrary.playableItem(service, server, command.track))
@@ -672,19 +601,89 @@ internal class NativePlayback(
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        if (!live && fromPage) {
-            service.giveUp(this)
+        val serverAway = server != CarLibrary.OFFLINE && !(songIsBroken && network.activeNetwork != null) && serverIsAway(error)
+        val step = QueueOps.afterError(
+            serverAway = serverAway,
+            wantsToPlay = player.playWhenReady,
+            nextOnPhone = tracks.getOrNull(player.nextMediaItemIndex)?.let { Downloads.isOnPhone(service, it) } == true,
+            hasNext = player.hasNextMediaItem(),
+            errorsInARow = consecutiveErrors,
+        )
+        when (step) {
+            AfterError.WAIT -> if (player.playWhenReady) waitForServer()
+            AfterError.SKIP -> {
+                consecutiveErrors++
+                player.seekToNextMediaItem()
+                player.prepare()
+            }
+            AfterError.STOP -> player.pause()
+        }
+        changed()
+    }
+
+    private fun waitForServer() {
+        val now = SystemClock.elapsedRealtime()
+        if (waitingUntil == 0L) {
+            stopWaiting()
+            waitingUntil = now + RETRY_FOR_MS
+            player.prepare()
+            askServer()
             return
         }
-        if (player.hasNextMediaItem() && consecutiveErrors < MAX_CONSECUTIVE_ERRORS) {
-            consecutiveErrors++
-            player.seekToNextMediaItem()
+        if (now < waitingUntil) {
             player.prepare()
-            player.play()
-        } else {
-            player.pause()
-            changed()
+            return
         }
+        stopWaiting()
+        if (network.activeNetwork == null) prepareWhenOnline(now + OFFLINE_FOR_MS) else player.pause()
+    }
+
+    private fun askServer() {
+        val waiting = waitingUntil
+        service.onReporter {
+            val answers = runCatching {
+                Net.get("$server/health", connectTimeoutMs = 5_000, readTimeoutMs = 5_000).status < 500
+            }.getOrDefault(false)
+            service.main.post {
+                if (service.native !== this || waitingUntil != waiting) return@post
+                val now = SystemClock.elapsedRealtime()
+                when {
+                    !answers -> answersSince = 0L
+                    answersSince == 0L -> answersSince = now
+                    now - answersSince >= if (badStatus) BAD_STATUS_FOR_MS else BROKEN_AFTER_MS -> {
+                        songIsBroken = true
+                        waitingUntil = now
+                        player.stop()
+                        player.prepare()
+                        return@post
+                    }
+                }
+                service.main.postDelayed(askAgain, BROKEN_AFTER_MS)
+            }
+        }
+    }
+
+    private fun prepareWhenOnline(until: Long) {
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(available: Network) {
+                if (networkBack !== this) return
+                stopWaiting()
+                if (player.playbackState != Player.STATE_IDLE) return
+                if (SystemClock.elapsedRealtime() < until) player.prepare() else player.pause()
+            }
+        }
+        networkBack = callback
+        network.registerDefaultNetworkCallback(callback, service.main)
+    }
+
+    private fun stopWaiting() {
+        waitingUntil = 0L
+        answersSince = 0L
+        songIsBroken = false
+        service.main.removeCallbacks(askAgain)
+        val callback = networkBack ?: return
+        networkBack = null
+        network.unregisterNetworkCallback(callback)
     }
 
     private fun announce() {
@@ -718,7 +717,7 @@ internal class NativePlayback(
         link = null
         if (live) service.sendRunInPage(Remote.holdScript(false))
         service.main.removeCallbacks(tick)
-        service.main.removeCallbacks(sync)
+        stopWaiting()
         service.main.removeCallbacks(sleepWake)
         service.main.removeCallbacks(sleepFadeTick)
         service.main.removeCallbacks(restoreVolumeLater)
@@ -741,14 +740,40 @@ internal class NativePlayback(
         const val SAVE_QUEUE_DEBOUNCE_MS = 2_000L
         const val SAVE_QUEUE_EVERY_MS = 15_000L
         const val RESTORE_VOLUME_DELAY_MS = 150L
-        const val SYNC_WITHIN_MS = 6_000L
-        const val SYNC_STEP_MS = 50L
-        const val TRUSTED_READ_MS = 150L
-        const val SETTLE_MS = 300L
         const val REFILL_RETRY_MS = 15_000L
-        const val MAX_CONSECUTIVE_ERRORS = 3
+        const val RETRY_FOR_MS = 9 * 60_000L
+        const val OFFLINE_FOR_MS = 10 * 60_000L
+        const val BROKEN_AFTER_MS = 30_000L
+        const val BAD_STATUS_FOR_MS = 60_000L
         const val MAX_HISTORY = 100
     }
+}
+
+@OptIn(UnstableApi::class)
+internal fun serverIsAway(error: Throwable?): Boolean = generateSequence(error) { it.cause }.any {
+    when (it) {
+        is HttpDataSource.InvalidResponseCodeException -> Server.isAway(it.responseCode)
+        is HttpDataSource.HttpDataSourceException ->
+            it.reason == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                it.reason == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        else -> false
+    }
+}
+
+@OptIn(UnstableApi::class)
+internal class PatientRetries(
+    private val waitingUntil: () -> Long,
+    private val failed: (IOException) -> Unit,
+) : DefaultLoadErrorHandlingPolicy() {
+    private val waiting get() = SystemClock.elapsedRealtime() < waitingUntil()
+
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        failed(loadErrorInfo.exception)
+        return if (waiting && !serverIsAway(loadErrorInfo.exception)) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
+    }
+
+    override fun getMinimumLoadableRetryCount(dataType: Int): Int =
+        if (waiting) Int.MAX_VALUE else super.getMinimumLoadableRetryCount(dataType)
 }
 
 internal val Player.isGoing: Boolean

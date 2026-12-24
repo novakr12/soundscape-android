@@ -45,6 +45,15 @@ class PinnedSyncTest {
     }
 
     @Test
+    fun tellsADeletedPlaylistFromAFailedOne() {
+        val failed = listOf("playlist:pl-gone", "playlist:pl-here", Car.LOVED)
+        val unchecked = PinnedSync.unchecked(failed, setOf("playlist:pl-here"))
+        assertFalse(unchecked.contains("playlist:pl-gone"))
+        assertEquals(listOf("playlist:pl-here", Car.LOVED), unchecked)
+        assertEquals(failed, PinnedSync.unchecked(failed, null))
+    }
+
+    @Test
     fun capsPinnedTargetsAtMax() {
         val many = (1..(PinnedSync.MAX_PINNED + 10)).map { PinnedTarget("playlist:p$it", "Playlist $it") }
         val sanitized = PinnedSync.sanitize(many)

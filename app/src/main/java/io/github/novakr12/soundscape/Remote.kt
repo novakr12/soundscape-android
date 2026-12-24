@@ -174,6 +174,7 @@ object Remote {
             track.cover?.let { item.put("cover", it) }
             track.songId?.let { item.put("songId", it) }
             track.duration?.let { item.put("duration", it) }
+            if (track.level < 1.0) item.put("level", track.level)
             put(item)
         }
     }
@@ -266,7 +267,41 @@ object Remote {
     }
 
     private fun track(item: JSONObject): BridgeTrack? =
-        TrackJson.decode(item, requireTitle = true, requireArtist = true, trim = true, readLevel = false)
+        TrackJson.decode(item, requireTitle = true, requireArtist = true, trim = true)
+
+    fun steer(to: String, name: String, value: Double?): String {
+        val command = JSONObject().put("do", name)
+        value?.takeIf { it.isFinite() }?.let { command.put("time", it) }
+        return JSONObject().put("to", to).put("command", command).toString()
+    }
+
+    fun watched(json: String?, id: String): PageState? {
+        val root = runCatching { JSONObject(json ?: return null) }.getOrNull() ?: return null
+        val list = root.optJSONArray("devices") ?: JSONArray().put(root.optJSONObject("device"))
+        val device = (0 until list.length()).firstNotNullOfOrNull { index ->
+            list.optJSONObject(index)?.takeIf { it.optString("id") == id }
+        } ?: return null
+        val state = device.optJSONObject("state") ?: return null
+        val track = TrackJson.decode(state.optJSONObject("track"), trim = true) ?: return null
+        val playing = state.optBoolean("playing")
+        val late = root.optLong("now") - device.optLong("at")
+        val moved = if (playing && !state.optBoolean("loading")) late.coerceAtLeast(0L) / 1000.0 else 0.0
+        return PageState(
+            tracks = listOf(track),
+            position = 0,
+            time = (state.optDouble("time", 0.0).takeIf { it.isFinite() && it > 0 } ?: 0.0) + moved,
+            duration = state.optDouble("duration").takeIf { it.isFinite() && it > 0 },
+            playing = playing,
+            volume = state.optDouble("volume", 0.8),
+            repeat = state.optString("repeat", "off"),
+            remote = device.optionalText("name") ?: "Soundscape",
+        )
+    }
+
+    fun isAbout(json: String, id: String) = runCatching {
+        val root = JSONObject(json)
+        (root.optJSONObject("device") ?: root).optString("id") == id
+    }.getOrDefault(false)
 
     fun isForMe(json: String, id: String) = runCatching { JSONObject(json).optString("to") == id }.getOrDefault(false)
 }

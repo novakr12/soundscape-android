@@ -13,6 +13,7 @@
         android:id="@+id/trouble"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="@color/page"
         android:gravity="center"
         android:orientation="vertical"
         android:padding="32dp"

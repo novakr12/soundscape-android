@@ -21,16 +21,6 @@ class ShuffleTest {
     }
 
     @Test
-    fun movesEachSongToItsNewPlace() {
-        val current = listOf("a", "b", "c", "d", "e")
-        val wanted = listOf("e", "c", "d")
-        val moves = Shuffle.moves(current, wanted, 2)
-        val applied = current.toMutableList()
-        moves.forEach { (from, to) -> applied.add(to, applied.removeAt(from)) }
-        assertEquals(listOf("a", "b", "e", "c", "d"), applied)
-    }
-
-    @Test
     fun restoresLargeQueueWithDuplicatesAndExtrasInLinearTime() {
         val total = 5_000
         val base = (0 until total).map { "t$it" } + "t10"

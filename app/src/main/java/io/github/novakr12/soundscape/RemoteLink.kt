@@ -8,20 +8,13 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
-class RemoteLink(
-    private val server: String,
-    private val token: String,
-    private val id: String,
-    private val name: String,
-    private val snapshot: () -> RemoteSnapshot,
-    private val obey: (RemoteCommand) -> Unit,
-) {
-    private val main = Handler(Looper.getMainLooper())
+abstract class DeviceLink(private val server: String, private val token: String) {
+    protected val main = Handler(Looper.getMainLooper())
     private val posts = Pools.serial("soundscape-remote-posts")
-    private val reportSeq = AtomicLong(0)
 
     @Volatile
-    private var running = false
+    protected var running = false
+        private set
 
     @Volatile
     private var connection: HttpURLConnection? = null
@@ -29,17 +22,13 @@ class RemoteLink(
     @Volatile
     private var listener: Thread? = null
 
-    private val heartbeat = object : Runnable {
-        override fun run() {
-            reportNow()
-        }
-    }
-    private val soon = Runnable { reportNow() }
+    protected abstract fun onOpen()
 
-    fun start() {
+    protected abstract fun onEvent(name: String, data: String)
+
+    open fun start() {
         if (running) return
         running = true
-        main.post(heartbeat)
         listener = thread(name = "soundscape-devices", isDaemon = true) { listen() }
     }
 
@@ -53,12 +42,6 @@ class RemoteLink(
         posts.shutdown()
     }
 
-    fun reportSoon() {
-        if (!running) return
-        main.removeCallbacks(soon)
-        main.postDelayed(soon, REPORT_AFTER_MS)
-    }
-
     fun send(body: String, done: (Boolean) -> Unit) {
         later {
             val answer = post("/api/devices/command", body)
@@ -69,33 +52,7 @@ class RemoteLink(
         }
     }
 
-    private fun reportNow() {
-        if (!running) return
-        main.removeCallbacks(heartbeat)
-        main.postDelayed(heartbeat, Remote.HEARTBEAT_MS)
-        val seq = reportSeq.incrementAndGet()
-        val body = Remote.report(id, name, snapshot())
-        later {
-            if (reportSeq.get() != seq) return@later
-            post("/api/devices", body)
-        }
-    }
-
-    private fun take() {
-        later {
-            val payload = JSONObject().put("id", id).toString()
-            val answer = post("/api/devices/take", payload) ?: return@later
-            val commands = Remote.commands(answer.body)
-            if (commands.isEmpty()) return@later
-            main.post {
-                if (!running) return@post
-                commands.forEach(obey)
-                reportSoon()
-            }
-        }
-    }
-
-    private fun later(work: () -> Unit) {
+    protected fun later(work: () -> Unit) {
         if (!running) return
         try {
             posts.execute(work)
@@ -118,14 +75,20 @@ class RemoteLink(
         }
     }
 
-    private fun post(path: String, body: String): HttpAnswer? = runCatching {
-        val answer = Net.postJson(
+    protected fun post(path: String, body: String): HttpAnswer? = ask {
+        Net.postJson(
             address = "$server$path",
             body = body,
             token = token,
             connectTimeoutMs = 10_000,
             readTimeoutMs = 10_000,
         )
+    }
+
+    protected fun get(path: String): HttpAnswer? = ask { Net.get("$server$path", token) }
+
+    private fun ask(request: () -> HttpAnswer): HttpAnswer? = runCatching {
+        val answer = request()
         if (answer.status == 401) {
             stopOnUnauthorized()
             return@runCatching null
@@ -156,13 +119,13 @@ class RemoteLink(
                         return
                     }
                     if (status == 200) {
-                        take()
+                        onOpen()
                         val reader = EventReader()
                         live.inputStream.bufferedReader().use { input ->
                             while (running) {
                                 val line = input.readLine() ?: break
                                 val event = reader.line(line) ?: continue
-                                if (event.first == "command" && Remote.isForMe(event.second, id)) take()
+                                onEvent(event.first, event.second)
                             }
                         }
                     }
@@ -181,8 +144,96 @@ class RemoteLink(
     }
 
     private companion object {
-        const val REPORT_AFTER_MS = 150L
         const val READ_TIMEOUT_MS = 60_000
         const val RETRY_AFTER_MS = 5_000L
+    }
+}
+
+class RemoteLink(
+    server: String,
+    token: String,
+    private val id: String,
+    private val name: String,
+    private val snapshot: () -> RemoteSnapshot,
+    private val obey: (RemoteCommand) -> Unit,
+) : DeviceLink(server, token) {
+    private val reportSeq = AtomicLong(0)
+
+    private val heartbeat = object : Runnable {
+        override fun run() {
+            reportNow()
+        }
+    }
+    private val soon = Runnable { reportNow() }
+
+    override fun start() {
+        if (running) return
+        super.start()
+        main.post(heartbeat)
+    }
+
+    override fun onOpen() = take()
+
+    override fun onEvent(name: String, data: String) {
+        if (name == "command" && Remote.isForMe(data, id)) take()
+    }
+
+    fun reportSoon() {
+        if (!running) return
+        main.removeCallbacks(soon)
+        main.postDelayed(soon, REPORT_AFTER_MS)
+    }
+
+    private fun reportNow() {
+        if (!running) return
+        main.removeCallbacks(heartbeat)
+        main.postDelayed(heartbeat, Remote.HEARTBEAT_MS)
+        val seq = reportSeq.incrementAndGet()
+        val body = Remote.report(id, name, snapshot())
+        later {
+            if (reportSeq.get() != seq) return@later
+            post("/api/devices", body)
+        }
+    }
+
+    private fun take() {
+        later {
+            val payload = JSONObject().put("id", id).toString()
+            val answer = post("/api/devices/take", payload) ?: return@later
+            val commands = Remote.commands(answer.body)
+            if (commands.isEmpty()) return@later
+            main.post {
+                if (!running) return@post
+                commands.forEach(obey)
+                reportSoon()
+            }
+        }
+    }
+
+    private companion object {
+        const val REPORT_AFTER_MS = 150L
+    }
+}
+
+class RemoteWatch(
+    server: String,
+    token: String,
+    private val id: String,
+    private val show: (PageState?) -> Unit,
+) : DeviceLink(server, token) {
+    fun command(name: String, value: Double?) = send(Remote.steer(id, name, value)) {}
+
+    override fun onOpen() = later {
+        val answer = get("/api/devices") ?: return@later
+        if (answer.status == 200) tell(Remote.watched(answer.body, id))
+    }
+
+    override fun onEvent(name: String, data: String) {
+        if (name == "device" && Remote.isAbout(data, id)) tell(Remote.watched(data, id))
+        if (name == "gone" && Remote.isAbout(data, id)) tell(null)
+    }
+
+    private fun tell(state: PageState?) {
+        main.post { if (running) show(state) }
     }
 }

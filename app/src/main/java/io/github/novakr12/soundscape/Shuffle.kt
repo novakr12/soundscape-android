@@ -22,18 +22,4 @@ object Shuffle {
         }
         return out
     }
-
-    fun moves(current: List<Any?>, wanted: List<Any?>, from: Int): List<Pair<Int, Int>> {
-        val now = current.toMutableList()
-        val out = mutableListOf<Pair<Int, Int>>()
-        wanted.forEachIndexed { offset, item ->
-            val target = from + offset
-            val at = (target until now.size).firstOrNull { now[it] == item } ?: return@forEachIndexed
-            if (at != target) {
-                now.add(target, now.removeAt(at))
-                out.add(at to target)
-            }
-        }
-        return out
-    }
 }

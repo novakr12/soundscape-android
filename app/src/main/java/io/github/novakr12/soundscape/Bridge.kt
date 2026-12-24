@@ -25,18 +25,9 @@ data class PageState(
     val volume: Double,
     val repeat: String,
     val remote: String? = null,
-    val handing: Boolean? = null,
 ) {
     val current: BridgeTrack get() = tracks[position]
 }
-
-data class HandBack(
-    val position: Int,
-    val time: Double,
-    val playing: Boolean,
-    val tracks: List<BridgeTrack>? = null,
-    val at: Long? = null,
-)
 
 object Bridge {
     const val READ =
@@ -45,30 +36,10 @@ object Bridge {
     private const val SHORTEST_SONG_SECONDS = 30.0
     private const val LONGEST_WAIT_SECONDS = 240.0
     private const val LONGEST_STEP_SECONDS = 2.0
-    private const val CATCH_UP_MARGIN = 0.5
-    private const val IN_STEP_SECONDS = 0.03
-    private const val JUMP_ABOVE_SECONDS = 1.0
-    private const val GENTLEST_NUDGE = 0.05
-    private const val STRONGEST_NUDGE = 0.25
 
     fun command(name: String, value: Double? = null): String {
         val argument = value?.takeIf { it.isFinite() }?.toString() ?: "undefined"
         return "(() => { const p = window.soundscapePlayer; return p ? p.command(${JSONObject.quote(name)}, $argument) : false; })()"
-    }
-
-    fun handBack(back: HandBack): String {
-        val time = if (back.at != null) {
-            Math.round(back.time.coerceAtLeast(0.0) * 1000) / 1000.0
-        } else {
-            Math.round(back.time.coerceAtLeast(0.0) * 10) / 10.0
-        }
-        val payload = JSONObject()
-            .put("position", back.position)
-            .put("time", time)
-            .put("playing", back.playing)
-        back.at?.let { payload.put("at", it) }
-        back.tracks?.let { payload.put("tracks", Remote.handed(it)) }
-        return "(() => { const p = window.soundscapePlayer; return p ? p.handBack(JSON.parse(${JSONObject.quote(payload.toString())})) : false; })()"
     }
 
     fun parse(json: String?): PageState? {
@@ -90,15 +61,20 @@ object Bridge {
             volume = root.optDouble("volume", 0.8).takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 0.8,
             repeat = root.optString("repeat", "off"),
             remote = root.optJSONObject("remote")?.optionalText("name"),
-            handing = if (root.has("handing")) root.optBoolean("handing") else null,
         )
     }
 
     const val NATIVE_PAGE =
         "(() => { const p = window.soundscapePlayer; return Boolean(p && p.native === true); })()"
 
-    const val CLOSE_THEATER =
-        "(() => { const b = document.querySelector('.theater:not([hidden]) [aria-label=\"Close now playing view\"]'); if (!b) return false; b.click(); return true; })()"
+    const val FOLLOWED =
+        "(() => { const p = window.soundscapePlayer; const s = p && p.version === 1 ? p.state() : null; return s && s.remote ? s.remote.id : null; })()"
+
+    fun followed(result: String?, own: String): String? =
+        result?.trim('"')?.takeIf { Remote.isDeviceId(it) && it != own }
+
+    const val OFFLINE_PAGE =
+        "document.title === 'Offline · Soundscape' && document.scripts.length === 0"
 
     const val CLOSE_OVERLAY =
         "(() => { const p = window.soundscapePlayer; if (p && typeof p.closeOverlay === 'function') return Boolean(p.closeOverlay()); const dialogs = document.querySelectorAll('dialog[open]'); const d = dialogs[dialogs.length - 1]; if (d) { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); if (d.open) d.close(); return true; } const b = document.querySelector('.theater:not([hidden]) [aria-label=\"Close now playing view\"]'); if (!b) return false; b.click(); return true; })()"
@@ -126,30 +102,6 @@ object Bridge {
         "window.dispatchEvent(new CustomEvent(\"soundscape-fullscreen\", { detail: $on })), undefined"
 
     fun originRule(server: String): String? = Server.origin(server)
-
-    fun handBackDone(page: PageState?): Boolean {
-        if (page == null) return false
-        val handing = page.handing ?: return true
-        return page.playing && !handing
-    }
-
-    fun readMoment(asked: Long, answered: Long) = asked + (answered - asked).coerceAtLeast(0) / 2
-
-    fun inStep(behind: Double) = kotlin.math.abs(behind) <= IN_STEP_SECONDS
-
-    fun jumpNeeded(behind: Double) = kotlin.math.abs(behind) > JUMP_ABOVE_SECONDS
-
-    fun nudge(behind: Double): Float {
-        if (inStep(behind)) return 1f
-        val strength = (kotlin.math.abs(behind) * 0.5).coerceIn(GENTLEST_NUDGE, STRONGEST_NUDGE)
-        return (if (behind > 0) 1 + strength else 1 - strength).toFloat()
-    }
-
-    fun catchUp(time: Double, elapsedMs: Long, duration: Double?): Double {
-        val moved = time.coerceAtLeast(0.0) + elapsedMs.coerceAtLeast(0) / 1000.0
-        val end = duration?.takeIf { it.isFinite() && it > CATCH_UP_MARGIN }?.minus(CATCH_UP_MARGIN)
-        return if (end != null) minOf(moved, end) else moved
-    }
 
     fun lockScreen(state: PageState, where: (String) -> String): PageState {
         val elsewhere = state.remote ?: return state

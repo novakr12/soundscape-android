@@ -64,10 +64,10 @@ object Car {
     fun coverUri(authority: String, cover: String?): String? =
         cover?.takeIf(::isCoverPath)?.let { "content://$authority/cover?path=${encodeQueryPart(it)}" }
 
-    fun page(json: String?): CarPage? {
+    fun page(json: String?, most: Int = MOST_ITEMS): CarPage? {
         val root = runCatching { JSONObject(json ?: return null) }.getOrNull() ?: return null
         val list = root.optJSONArray("items") ?: return null
-        val items = (0 until minOf(list.length(), MOST_ITEMS)).mapNotNull { index ->
+        val items = (0 until minOf(list.length(), most)).mapNotNull { index ->
             val item = list.optJSONObject(index) ?: return@mapNotNull null
             when (item.optString("kind")) {
                 "folder" -> {

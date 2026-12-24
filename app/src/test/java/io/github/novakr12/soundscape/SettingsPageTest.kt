@@ -28,7 +28,6 @@ class SettingsPageTest {
         assertEquals("123", ask.page)
         assertEquals(
             listOf(
-                SettingsCommand.Option("background_playback", false),
                 SettingsCommand.Option("notifications", true),
                 SettingsCommand.Option("downloads_wifi_only", true),
                 SettingsCommand.Option("streak_reminder", true),
@@ -89,7 +88,6 @@ class SettingsPageTest {
                     "0.4.0",
                     true,
                     "ana",
-                    true,
                     false,
                     true,
                     true,
@@ -108,7 +106,7 @@ class SettingsPageTest {
         assertEquals("android", settings.getString("app"))
         assertEquals("0.4.0", settings.getString("version"))
         assertEquals("ana", settings.getString("user"))
-        assertTrue(settings.getBoolean("background_playback"))
+        assertFalse(settings.has("background_playback"))
         assertFalse(settings.getBoolean("notifications"))
         assertTrue(payload.isNull("error"))
         assertTrue(settings.getBoolean("downloads_wifi_only"))
@@ -122,7 +120,7 @@ class SettingsPageTest {
         assertEquals("1234567890123456789", settings.getString("discord_app_id"))
         assertEquals(160, settings.getInt("mobile_quality"))
         assertEquals(0, settings.getInt("download_quality"))
-        val minimal = JSONObject(SettingsPage.payload(AppSettingsView("1", false, null, true, true, true), "x"))
+        val minimal = JSONObject(SettingsPage.payload(AppSettingsView("1", false, null, true, true), "x"))
             .getJSONObject("settings")
         assertTrue(minimal.isNull("user"))
         assertTrue(minimal.isNull("update_status"))

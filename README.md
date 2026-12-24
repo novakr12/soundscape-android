@@ -8,7 +8,7 @@ Android app for [Soundscape](https://github.com/novakr12/soundscape) (requires A
 - **Offline downloads**: download albums and playlists (with optional Wi-Fi-only mode), play offline from the Downloads screen, and sync offline plays when reconnected.
 - **Data saving**: optional Opus 160 or 128 on mobile data and for new downloads; Wi-Fi always plays the original.
 - **Android Auto**: browse new albums, playlists, shuffle, and downloads, with voice search in the car.
-- **Remote sync & lock screen**: appear in Soundscape **Devices**, hand off playback, and control other devices from the media notification and lock screen.
+- **Remote sync & lock screen**: appear in Soundscape **Devices**, hand off playback, and see and control the device you follow from the media notification and lock screen, also while the app is in the background.
 - **Immersive UI & notifications**: full-screen Theater Mode, dark/light theme and system bar sync, accent-matched launcher icon, notifications (followers, releases, milestones, weekly recap, streak reminder), and in-app update checks.
 - **Discord status**: optional Rich Presence via the local Discord app RPC (no Discord login needed).
 

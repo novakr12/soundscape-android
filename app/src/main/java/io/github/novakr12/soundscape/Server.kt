@@ -52,6 +52,8 @@ object Server {
     fun basePath(server: String): String =
         runCatching { URI(server.trim()).rawPath.orEmpty().trimEnd('/') }.getOrDefault("")
 
+    fun isAway(status: Int) = status in 502..599
+
     fun looksLikeSoundscape(body: String): Boolean = SOUNDSCAPE.containsMatchIn(body)
 
     fun infoAddress(server: String) = "$server/api/info"

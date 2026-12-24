@@ -22,6 +22,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import androidx.lifecycle.Lifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.session.MediaController
@@ -82,7 +83,9 @@ class DownloadsActivity : AppCompatActivity() {
     private var lastShown: ViewKey? = null
     private var syncStatus: String? = null
     private var syncing = false
+    private val lists = Pools.serial("soundscape-downloads-list")
     private val render = Runnable { show() }
+    private val progress = Runnable { show() }
     private val refresh: () -> Unit = {
         main.removeCallbacks(render)
         main.postDelayed(render, REFRESH_DEBOUNCE_MS)
@@ -123,6 +126,8 @@ class DownloadsActivity : AppCompatActivity() {
         super.onResume()
         recyclerView.setBackgroundColor(AppAccent.currentPageColor(this))
         matchBarsToTheme()
+        val app = applicationContext
+        Pools.io.execute { Downloads.resume(app) }
         lastShown = null
         show()
     }
@@ -132,6 +137,7 @@ class DownloadsActivity : AppCompatActivity() {
         main.removeCallbacksAndMessages(null)
         pendingPlay = null
         connectedController = null
+        lists.shutdown()
         controller?.let { MediaController.releaseFuture(it) }
         controller = null
         super.onDestroy()
@@ -139,8 +145,20 @@ class DownloadsActivity : AppCompatActivity() {
 
     private fun show() {
         if (isFinishing || isDestroyed) return
-        val stored = Downloads.stored(this)
-        val summary = Downloads.summary(this)
+        val app = applicationContext
+        lists.execute {
+            val stored = Downloads.stored(app)
+            val summary = Downloads.summary(app)
+            main.post { show(stored, summary) }
+        }
+    }
+
+    private fun show(stored: List<Stored>, summary: String?) {
+        if (isFinishing || isDestroyed) return
+        main.removeCallbacks(progress)
+        if (Downloads.isDownloading(stored) && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            main.postDelayed(progress, PROGRESS_EVERY_MS)
+        }
         val settings = Settings(this)
         val wifiOnly = settings.downloadsWifiOnly
         val autoSyncLoved = settings.autoSyncLoved
@@ -214,6 +232,8 @@ class DownloadsActivity : AppCompatActivity() {
                     val state = when (item.state) {
                         Download.STATE_COMPLETED -> ""
                         Download.STATE_FAILED -> " · " + getString(R.string.downloads_failed)
+                        Download.STATE_DOWNLOADING ->
+                            " · " + getString(R.string.downloads_downloading, item.percent.coerceAtLeast(0f).toInt())
                         else -> " · " + getString(R.string.downloads_waiting, item.percent.coerceAtLeast(0f).toInt())
                     }
                     val index = if (item.state == Download.STATE_COMPLETED) playableIndex++ else -1
@@ -350,15 +370,22 @@ class DownloadsActivity : AppCompatActivity() {
             main.post {
                 if (isFinishing || isDestroyed) return@post
                 syncing = false
-                syncStatus = when {
-                    outcome.unauthorized -> getString(R.string.downloads_connect_first)
-                    outcome.unreachable -> getString(R.string.downloads_sync_unreachable)
-                    outcome.queued > 0 -> getString(R.string.downloads_sync_queued, outcome.queued)
-                    else -> getString(R.string.downloads_sync_up_to_date)
-                }
+                syncStatus = describe(outcome)
                 show()
             }
         }
+    }
+
+    private fun describe(outcome: DownloadSyncWorker.Companion.SyncOutcome): String = when {
+        outcome.unauthorized -> getString(R.string.downloads_connect_first)
+        outcome.unreachable -> getString(R.string.downloads_sync_unreachable)
+        else -> buildList {
+            if (outcome.queued > 0) add(getString(R.string.downloads_sync_queued, outcome.queued))
+            if (outcome.unchecked > 0) add(getString(R.string.downloads_sync_unchecked))
+            if (outcome.gone > 0) add(getString(R.string.downloads_sync_gone))
+            if (isEmpty()) add(getString(R.string.downloads_sync_up_to_date))
+            if (Settings(this@DownloadsActivity).autoSyncLoved) add(getString(R.string.downloads_sync_loved_limit))
+        }.joinToString(" ")
     }
 
     private fun sendPlayDownloads(target: MediaController, tracks: List<BridgeTrack>, at: Int) {
@@ -631,6 +658,7 @@ class DownloadsActivity : AppCompatActivity() {
 
     private companion object {
         const val REFRESH_DEBOUNCE_MS = 250L
+        const val PROGRESS_EVERY_MS = 1_000L
         const val TYPE_HEADER = 0
         const val TYPE_GROUP = 1
         const val TYPE_SONG = 2

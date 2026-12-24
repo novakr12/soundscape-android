@@ -32,7 +32,6 @@ object TrackJson {
         requireArtist: Boolean = false,
         trim: Boolean = false,
         maxIdLength: Int = Int.MAX_VALUE,
-        readLevel: Boolean = true,
     ): BridgeTrack? {
         item ?: return null
         val trackId = item.optionalText("trackId", trim)?.takeIf { it.length <= maxIdLength } ?: return null
@@ -46,11 +45,7 @@ object TrackJson {
         } else {
             item.optString("artist").let { if (trim) it.trim() else it }
         }
-        val level = if (readLevel) {
-            item.optDouble("level", 1.0).takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 1.0
-        } else {
-            1.0
-        }
+        val level = item.optDouble("level", 1.0).takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 1.0
         return BridgeTrack(
             trackId = trackId,
             songId = item.optionalText("songId", trim),

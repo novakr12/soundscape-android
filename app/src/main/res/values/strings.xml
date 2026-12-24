@@ -31,7 +31,10 @@
     <string name="downloads_sync_now">Sync now</string>
     <string name="downloads_syncing">Syncing pinned playlists &amp; loved songs…</string>
     <string name="downloads_sync_queued" tools:ignore="PluralsCandidate">Queued %1$d new songs for download.</string>
-    <string name="downloads_sync_up_to_date">All pinned playlists and loved songs are up to date.</string>
+    <string name="downloads_sync_up_to_date">Everything that was checked is up to date.</string>
+    <string name="downloads_sync_unchecked">Some lists couldn\'t be checked. Try again later.</string>
+    <string name="downloads_sync_gone">Some pinned playlists are no longer on your server. Save the pinned list again to drop them.</string>
+    <string name="downloads_sync_loved_limit">Of your loved songs, only the latest 200 are checked.</string>
     <string name="downloads_sync_unreachable">Couldn\'t reach your server to sync.</string>
     <string name="downloads_pinned_title">Auto-download playlists</string>
     <string name="downloads_pinned_loading">Loading playlists…</string>
@@ -44,6 +47,7 @@
     <string name="downloads_remove_all">Remove all downloads</string>
     <string name="downloads_remove_all_ask">Remove every downloaded song from this phone?</string>
     <string name="downloads_failed">failed, download it again from its page</string>
+    <string name="downloads_downloading">downloading · %1$d%%</string>
     <string name="downloads_waiting">waiting · %1$d%%</string>
     <string name="downloads_play_offline">Play downloads</string>
     <string name="downloads_open_local">Local files</string>

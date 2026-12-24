@@ -103,7 +103,6 @@ class AndroidLifecycleAndIpcTest {
         assertEquals(160, snapshot.getInt(Settings.MOBILE_QUALITY))
         assertEquals(0, snapshot.getInt(Settings.DOWNLOAD_QUALITY))
         assertFalse(snapshot.getBoolean(Settings.TOKEN))
-        assertTrue(snapshot.containsKey(Settings.BACKGROUND))
         assertTrue(snapshot.containsKey(Settings.NOTIFICATIONS))
         assertTrue(snapshot.containsKey(Settings.DISCORD))
         assertTrue(snapshot.containsKey(Settings.WEEKLY_RECAP))
@@ -139,6 +138,24 @@ class AndroidLifecycleAndIpcTest {
         settings.connectAs("t3", "ben")
         assertFalse(settings.autoSyncLoved)
         assertEquals("ben", settings.user)
+    }
+
+    @Test
+    fun aNewOwnerGetsNeitherTheQueueNorThePlaysOfTheLastOne() {
+        val server = "https://a.b"
+        val settings = Settings.local(context)
+        settings.server = server
+        settings.connectAs("t1", "ana")
+        QueueOps.saveFile(context.filesDir, SavedQueue(server, listOf(track("t1")), 0, 1.0, "off", false))
+        OfflinePlays.add(context, track("t1"), 1_700_000_000)
+        settings.forgetConnection()
+        settings.connectAs("t2", "ana")
+        assertNotNull(QueueOps.loadFile(context.filesDir, server))
+        assertEquals(1, OfflinePlays.waiting(context).size)
+        settings.forgetConnection()
+        settings.connectAs("t3", "ben")
+        assertNull(QueueOps.loadFile(context.filesDir, server))
+        assertTrue(OfflinePlays.waiting(context).isEmpty())
     }
 
     @Test

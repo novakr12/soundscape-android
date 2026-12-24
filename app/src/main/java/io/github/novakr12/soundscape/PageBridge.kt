@@ -33,6 +33,7 @@ internal class PageBridge(
     private var downloadsVersion = -1L
     private var downloadsPage: String? = null
     private var deviceScript: ScriptHandler? = null
+    private val downloadChanges = Pools.serial("soundscape-page-downloads")
 
     fun resetShown() {
         settingsShown = null
@@ -147,14 +148,15 @@ internal class PageBridge(
         web.evaluateJavascript(DownloadData.read()) { result ->
             if (!host.isWebReady()) return@evaluateJavascript
             val ask = DownloadData.parse(result) ?: return@evaluateJavascript
+            val app = activity.applicationContext
             for (request in ask.requests) {
                 when (request.kind) {
                     "download" -> if (Settings(activity).token == null) {
                         Toast.makeText(activity, R.string.downloads_connect_first, Toast.LENGTH_LONG).show()
                     } else {
-                        Downloads.add(activity, server, request.tracks)
+                        changeDownloads { Downloads.add(app, server, request.tracks) }
                     }
-                    "remove" -> Downloads.remove(activity, request.trackIds)
+                    "remove" -> changeDownloads { Downloads.remove(app, request.trackIds) }
                 }
             }
             val states = if (ask.requests.isEmpty() && downloadsPage == ask.page && downloadsVersion >= 0L) {
@@ -171,6 +173,16 @@ internal class PageBridge(
             if (ask.requests.isEmpty() && downloadsShown == ask.page to push) return@evaluateJavascript
             downloadsShown = ask.page to push
             web.evaluateJavascript(push, null)
+        }
+    }
+
+    private fun changeDownloads(change: () -> Unit) {
+        downloadChanges.execute {
+            change()
+            activity.runOnUiThread {
+                downloadsShown = null
+                downloadsVersion = -1L
+            }
         }
     }
 

@@ -43,7 +43,6 @@ class SleepClockTest {
         assertTrue(trigger.fading)
         assertFalse(trigger.shouldPause)
         assertNull(clock.snapshot(91_000L))
-        assertTrue(clock.isFading)
 
         val mid = clock.step(96_000L, playing = true)
         assertFalse(mid.changed)
@@ -56,7 +55,6 @@ class SleepClockTest {
         assertFalse(end.fading)
         assertTrue(end.shouldPause)
         assertEquals(0f, end.fadeGain, 0.0001f)
-        assertFalse(clock.isFading)
 
         assertTrue(clock.cancelFade())
         assertEquals(1f, clock.fadeGain, 0.0001f)
@@ -80,7 +78,6 @@ class SleepClockTest {
         assertEquals(0.5f, clock.fadeGain, 0.001f)
 
         clock.set(SleepMode.Off, 30_000L)
-        assertFalse(clock.isFading)
         assertEquals(1f, clock.fadeGain, 0f)
         assertNull(clock.snapshot(30_000L))
     }

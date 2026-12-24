@@ -38,6 +38,16 @@ class CarTest {
     }
 
     @Test
+    fun readsMoreThanACarPageWhenAsked() {
+        val items = (1..600).joinToString(",") { index ->
+            """{"kind":"song","track":{"trackId":"t$index","songId":"car-$index","title":"Song $index","artist":"Band","album":"Big Page","cover":null,"duration":180,"level":1}}"""
+        }
+        val json = """{"connected":true,"title":"Big Page","items":[$items]}"""
+        assertEquals(500, Car.page(json)!!.songs.size)
+        assertEquals(600, Car.page(json, 1000)!!.songs.size)
+    }
+
+    @Test
     fun namesSongsByWhereTheyWereFound() {
         assertEquals("song|album:road|3", Car.songId("album:road", 3))
         assertEquals("album:road" to 3, Car.readSongId("song|album:road|3"))

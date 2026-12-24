@@ -21,7 +21,6 @@ data class AppSettingsView(
     val version: String,
     val connected: Boolean,
     val user: String?,
-    val backgroundPlayback: Boolean,
     val notifications: Boolean,
     val notificationsAllowed: Boolean,
     val downloadsWifiOnly: Boolean = false,
@@ -38,7 +37,6 @@ data class AppSettingsView(
 )
 
 object SettingsPage {
-    const val OPTION_BACKGROUND = "background_playback"
     const val OPTION_NOTIFICATIONS = "notifications"
     const val OPTION_WIFI = "downloads_wifi_only"
     const val OPTION_RECAP = "weekly_recap"
@@ -48,7 +46,6 @@ object SettingsPage {
     const val QUALITY_MOBILE = "mobile_quality"
     const val QUALITY_DOWNLOADS = "download_quality"
     private val OPTIONS = setOf(
-        OPTION_BACKGROUND,
         OPTION_NOTIFICATIONS,
         OPTION_WIFI,
         OPTION_RECAP,
@@ -58,13 +55,6 @@ object SettingsPage {
     )
     private val QUALITY_NAMES = setOf(QUALITY_MOBILE, QUALITY_DOWNLOADS)
     private const val MOST_AT_ONCE = 20
-
-    const val READ = """(() => {
-  if (location.pathname !== "/settings") return null;
-  window.soundscapeAppPage ??= String(Math.random()).slice(2);
-  const queued = Array.isArray(window.soundscapeAppCommands) ? window.soundscapeAppCommands.splice(0, 20) : [];
-  return { page: window.soundscapeAppPage, commands: queued };
-})()"""
 
     fun read(server: String): String {
         val expected = "${Server.basePath(server)}/settings"
@@ -124,7 +114,6 @@ object SettingsPage {
                 .put("version", view.version)
                 .put("connected", view.connected)
                 .put("user", view.user ?: JSONObject.NULL)
-                .put(OPTION_BACKGROUND, view.backgroundPlayback)
                 .put(OPTION_NOTIFICATIONS, view.notifications)
                 .put("notifications_allowed", view.notificationsAllowed)
                 .put(OPTION_WIFI, view.downloadsWifiOnly)

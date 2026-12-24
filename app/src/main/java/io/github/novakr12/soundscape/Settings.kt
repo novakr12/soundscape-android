@@ -9,7 +9,6 @@ import kotlin.math.roundToLong
 data class SettingsSnapshot(
     val connected: Boolean,
     val user: String?,
-    val backgroundPlayback: Boolean,
     val notifications: Boolean,
     val downloadsWifiOnly: Boolean,
     val weeklyRecap: Boolean,
@@ -58,10 +57,6 @@ class Settings private constructor(context: Context, private val local: Boolean)
     var equalizer: EqualizerState
         get() = Equalizer.decode(getString(EQUALIZER)) ?: Equalizer.DEFAULT
         set(value) = putString(EQUALIZER, Equalizer.encode(value))
-
-    var backgroundPlayback: Boolean
-        get() = getBoolean(BACKGROUND, true)
-        set(value) = putBoolean(BACKGROUND, value)
 
     val deviceId: String
         get() {
@@ -135,10 +130,6 @@ class Settings private constructor(context: Context, private val local: Boolean)
         get() = PinnedSync.decode(getString(PINNED_DOWNLOADS))
         set(value) = putString(PINNED_DOWNLOADS, PinnedSync.encode(value))
 
-    var lastDownloadSync: Long
-        get() = getLong(LAST_DOWNLOAD_SYNC, 0L)
-        set(value) = putLong(LAST_DOWNLOAD_SYNC, value)
-
     var localFolders: String?
         get() = getString(LOCAL_FOLDERS)
         set(value) = putString(LOCAL_FOLDERS, value)
@@ -164,7 +155,9 @@ class Settings private constructor(context: Context, private val local: Boolean)
         if (before != null && before != "$newUser@$server") {
             pinnedDownloads = emptyList()
             autoSyncLoved = false
-            lastDownloadSync = 0L
+            AppBridgeProvider.stopNative(app, saveQueue = false)
+            AppBridgeProvider.clearSavedQueue(app)
+            AppBridgeProvider.call(app, AppBridgeProvider.METHOD_OFFLINE_PLAYS_CLEAR)
         }
         token = newToken
         user = newUser
@@ -301,7 +294,6 @@ class Settings private constructor(context: Context, private val local: Boolean)
                 return SettingsSnapshot(
                     connected = bundle.getBoolean(TOKEN, false),
                     user = bundle.getString(USER),
-                    backgroundPlayback = bundle.getBoolean(BACKGROUND, true),
                     notifications = bundle.getBoolean(NOTIFICATIONS, true),
                     downloadsWifiOnly = bundle.getBoolean(WIFI_ONLY, false),
                     weeklyRecap = bundle.getBoolean(WEEKLY_RECAP, true),
@@ -318,7 +310,6 @@ class Settings private constructor(context: Context, private val local: Boolean)
         return SettingsSnapshot(
             connected = token != null,
             user = user,
-            backgroundPlayback = backgroundPlayback,
             notifications = notifications,
             downloadsWifiOnly = downloadsWifiOnly,
             weeklyRecap = weeklyRecap,
@@ -340,7 +331,6 @@ class Settings private constructor(context: Context, private val local: Boolean)
         internal const val USER = "user"
         private const val ASKED = "asked_to_connect"
         internal const val NOTIFICATIONS = "notifications"
-        internal const val BACKGROUND = "background_playback"
         private const val AUTOPLAY = "autoplay"
         private const val SHUFFLE = "shuffle"
         private const val VOLUME = "volume"
@@ -352,7 +342,6 @@ class Settings private constructor(context: Context, private val local: Boolean)
         private const val AUTO_SYNC_LOVED = "auto_sync_loved"
         private const val PINNED_DOWNLOADS = "pinned_downloads"
         private const val DOWNLOADS_OWNER = "downloads_owner"
-        private const val LAST_DOWNLOAD_SYNC = "last_download_sync"
         private const val LOCAL_FOLDERS = "local_folders"
         private const val DEVICE_ID = "device_id"
         internal const val WEEKLY_RECAP = "weekly_recap"

@@ -20,7 +20,7 @@ class RemoteTest {
                 {"do":"send","to":"x"},{"do":"format"},
                 {"do":"take","position":1,"time":12,"tracks":[
                     {"trackId":"a","title":"One","artist":"Band"},
-                    {"trackId":"b","title":"Two","artist":"Band","songId":"nav-2","duration":180},
+                    {"trackId":"b","title":"Two","artist":"Band","songId":"nav-2","duration":180,"level":0.42},
                     {"trackId":"c"}
                 ]}
             ]}""",
@@ -34,6 +34,8 @@ class RemoteTest {
         assertEquals(6, commands.size)
         assertEquals(listOf("a", "b"), take.tracks.map { it.trackId })
         assertEquals("nav-2", take.tracks[1].songId)
+        assertEquals(1.0, take.tracks[0].level, 0.0)
+        assertEquals(0.42, take.tracks[1].level, 0.0)
         assertEquals(1, take.position)
         assertEquals(12.0, take.time, 0.0)
         assertTrue(take.playing)
@@ -45,10 +47,11 @@ class RemoteTest {
     @Test
     fun readsASongToQueueUp() {
         val next = Remote.command(
-            JSONObject("""{"do":"enqueue","next":true,"track":{"trackId":"a","title":"One","artist":"Band","songId":"nav-1"}}"""),
+            JSONObject("""{"do":"enqueue","next":true,"track":{"trackId":"a","title":"One","artist":"Band","songId":"nav-1","level":0.5}}"""),
         ) as RemoteCommand.Enqueue
         assertTrue(next.next)
         assertEquals("nav-1", next.track.songId)
+        assertEquals(0.5, next.track.level, 0.0)
         val later = Remote.command(JSONObject("""{"do":"enqueue","track":{"trackId":"a","title":"One","artist":"Band"}}"""))
         assertFalse((later as RemoteCommand.Enqueue).next)
         assertNull(Remote.command(JSONObject("""{"do":"enqueue","track":{"trackId":"a"}}""")))
@@ -152,6 +155,8 @@ class RemoteTest {
         assertEquals(2, command.getInt("position"))
         assertEquals(3, command.getJSONArray("tracks").length())
         assertFalse(command.getJSONArray("tracks").getJSONObject(0).has("songId"))
+        assertEquals(0.7, command.getJSONArray("tracks").getJSONObject(0).getDouble("level"), 0.0)
+        assertFalse(Remote.handed(listOf(song.copy(level = 1.0))).getJSONObject(0).has("level"))
         assertNull(Remote.send("desktop0001", emptyList(), 0, 0.0))
         assertNull(Remote.send("bad", tracks, 0, 0.0))
         val many = (1..900).map { song.copy(trackId = "t$it") }
@@ -221,16 +226,55 @@ class RemoteTest {
     }
 
     @Test
-    fun handsANewQueueBackToThePage() {
-        val back = HandBack(1, 12.34, true, listOf(song, song.copy(trackId = "t2", title = "</script>")))
-        val script = Bridge.handBack(back)
-        assertFalse(script.contains("</script>"))
-        val quoted = script.substringAfter("JSON.parse(").substringBefore("))")
-        val parsed = JSONObject(JSONObject("{\"v\":$quoted}").getString("v"))
-        assertEquals(1, parsed.getInt("position"))
-        assertEquals(12.3, parsed.getDouble("time"), 0.0)
-        assertTrue(parsed.getBoolean("playing"))
-        assertEquals("t2", parsed.getJSONArray("tracks").getJSONObject(1).getString("trackId"))
-        assertFalse(Bridge.handBack(HandBack(0, 1.0, false)).contains("tracks"))
+    fun readsTheFollowedDeviceFromTheList() {
+        val json = """
+            {"now":10000,"devices":[
+              {"id":"other-device-1","name":"Desktop","at":9000},
+              {"id":"living-room-1","name":"Living room","at":8000,"state":{
+                "track":{"trackId":"t1","title":"Song","artist":"Band","album":null,"cover":null,"songId":"s1"},
+                "playing":true,"loading":false,"time":30,"duration":200,"volume":0.5,"repeat":"off"}}
+            ]}
+        """.trimIndent()
+        val state = Remote.watched(json, "living-room-1")!!
+        assertEquals("Living room", state.remote)
+        assertEquals("t1", state.tracks.single().trackId)
+        assertTrue(state.playing)
+        assertEquals(32.0, state.time, 0.001)
+        assertEquals(200.0, state.duration!!, 0.001)
+        val paused = Remote.watched(json.replace("\"playing\":true", "\"playing\":false"), "living-room-1")!!
+        assertEquals(30.0, paused.time, 0.001)
+        assertNull(Remote.watched(json, "other-device-1"))
+        assertNull(Remote.watched(json, "desktop0002"))
+        assertNull(Remote.watched(null, "living-room-1"))
+    }
+
+    @Test
+    fun readsOneDeviceEvent() {
+        val json = """
+            {"now":10000,"device":{"id":"living-room-1","name":"Living room","at":8000,"state":{
+              "track":{"trackId":"t1","title":"Song","artist":"Band","album":null,"cover":null,"songId":"s1"},
+              "playing":true,"loading":false,"time":30,"duration":200,"volume":0.5,"repeat":"off"}}}
+        """.trimIndent()
+        val state = Remote.watched(json, "living-room-1")!!
+        assertEquals("Living room", state.remote)
+        assertEquals("t1", state.tracks.single().trackId)
+        assertTrue(state.playing)
+        assertEquals(32.0, state.time, 0.001)
+        assertTrue(Remote.isAbout(json, "living-room-1"))
+        assertFalse(Remote.isAbout(json, "desktop0002"))
+        assertTrue(Remote.isAbout("""{"id":"living-room-1"}""", "living-room-1"))
+        assertFalse(Remote.isAbout("nonsense", "x"))
+    }
+
+    @Test
+    fun steersTheFollowedDevice() {
+        val steer = JSONObject(Remote.steer("living-room-1", "seek", 12.5))
+        assertEquals("living-room-1", steer.getString("to"))
+        val seek = steer.getJSONObject("command")
+        assertEquals("seek", seek.getString("do"))
+        assertEquals(12.5, seek.getDouble("time"), 0.0)
+        val pause = JSONObject(Remote.steer("living-room-1", "pause", null)).getJSONObject("command")
+        assertEquals("pause", pause.getString("do"))
+        assertFalse(pause.has("time"))
     }
 }

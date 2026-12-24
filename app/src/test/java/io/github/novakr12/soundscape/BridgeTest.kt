@@ -117,61 +117,10 @@ class BridgeTest {
     fun writesScriptsThePageUnderstands() {
         assertTrue(Bridge.command("next").contains("p.command(\"next\", undefined)"))
         assertTrue(Bridge.command("seek", 12.5).contains("p.command(\"seek\", 12.5)"))
-        val backScript = Bridge.handBack(HandBack(2, 61.234, true))
-        val back = parseQuotedJson(backScript)
-        assertEquals(2, back.getInt("position"))
-        assertEquals(61.2, back.getDouble("time"), 0.0)
-        assertTrue(back.getBoolean("playing"))
-        assertFalse(back.has("at"))
-        assertFalse(back.has("tracks"))
         assertEquals(
             "$server/desktop/connect?device=Android%20%28Pixel%207%29&app=android",
             Bridge.connectAddress(server, "Android (Pixel 7)"),
         )
-    }
-
-    @Test
-    fun catchesUpWithThePageWhileTheSongLoads() {
-        assertEquals(84.2, Bridge.catchUp(83.4, 800, 200.0), 1e-9)
-        assertEquals(10.0, Bridge.catchUp(10.0, -5, null), 1e-9)
-        assertEquals(199.5, Bridge.catchUp(199.0, 3000, 200.0), 1e-9)
-        assertEquals(3.0, Bridge.catchUp(-1.0, 3000, 0.2), 1e-9)
-    }
-
-    @Test
-    fun nudgesThePhonePlayerIntoStepWithThePage() {
-        assertTrue(Bridge.inStep(0.02))
-        assertTrue(Bridge.inStep(-0.03))
-        assertFalse(Bridge.inStep(0.05))
-        assertEquals(1f, Bridge.nudge(0.01), 1e-6f)
-        assertEquals(1.05f, Bridge.nudge(0.04), 1e-6f)
-        assertEquals(1.2f, Bridge.nudge(0.4), 1e-6f)
-        assertEquals(1.25f, Bridge.nudge(0.9), 1e-6f)
-        assertEquals(0.9f, Bridge.nudge(-0.2), 1e-6f)
-        assertFalse(Bridge.jumpNeeded(0.9))
-        assertTrue(Bridge.jumpNeeded(1.5))
-        assertTrue(Bridge.jumpNeeded(-3.0))
-    }
-
-    @Test
-    fun handsBackWithTheMomentThePositionWasTaken() {
-        val script = Bridge.handBack(HandBack(2, 61.23456, true, at = 1_700_000_000_000))
-        val back = parseQuotedJson(script)
-        assertEquals(2, back.getInt("position"))
-        assertEquals(61.235, back.getDouble("time"), 0.0)
-        assertTrue(back.getBoolean("playing"))
-        assertEquals(1_700_000_000_000L, back.getLong("at"))
-    }
-
-    @Test
-    fun waitsForThePageToFinishTakingBack() {
-        val track = BridgeTrack("t1", null, "Song", "Band", null, null, 200.0, 1.0)
-        val page = PageState(listOf(track), 0, 10.0, 200.0, true, 0.8, "off")
-        assertFalse(Bridge.handBackDone(null))
-        assertTrue(Bridge.handBackDone(page))
-        assertFalse(Bridge.handBackDone(page.copy(handing = true)))
-        assertTrue(Bridge.handBackDone(page.copy(handing = false)))
-        assertFalse(Bridge.handBackDone(page.copy(handing = false, playing = false)))
     }
 
     @Test
@@ -192,13 +141,6 @@ class BridgeTest {
         val parsed = parseQuotedJson(script)
         assertEquals("phone0001", parsed.getString("id"))
         assertTrue(parsed.getJSONObject("state").getBoolean("playing"))
-    }
-
-    @Test
-    fun timesAPageReadFromTheMiddleOfItsRoundTrip() {
-        assertEquals(1050L, Bridge.readMoment(1000, 1100))
-        assertEquals(1000L, Bridge.readMoment(1000, 1000))
-        assertEquals(1000L, Bridge.readMoment(1000, 990))
     }
 
     @Test
@@ -225,18 +167,20 @@ class BridgeTest {
     }
 
     @Test
-    fun closesTheaterOnlyWhenVisible() {
-        assertTrue(Bridge.CLOSE_THEATER.contains(".theater:not([hidden]) [aria-label=\"Close now playing view\"]"))
-        assertFalse(Bridge.CLOSE_THEATER.contains(".theater ["))
-    }
-
-    @Test
     fun closesOpenDialogBeforeTheaterOnBack() {
         assertTrue(Bridge.CLOSE_OVERLAY.contains("p.closeOverlay"))
         assertTrue(Bridge.CLOSE_OVERLAY.contains("dialog[open]"))
         assertTrue(Bridge.CLOSE_OVERLAY.contains("key: 'Escape'"))
         assertTrue(Bridge.CLOSE_OVERLAY.contains("d.close()"))
         assertTrue(Bridge.CLOSE_OVERLAY.contains(".theater:not([hidden]) [aria-label=\"Close now playing view\"]"))
+    }
+
+    @Test
+    fun followsOnlyAnotherDevice() {
+        assertEquals("living-room-1", Bridge.followed("\"living-room-1\"", "this-phone-01"))
+        assertNull(Bridge.followed("\"this-phone-01\"", "this-phone-01"))
+        assertNull(Bridge.followed("null", "this-phone-01"))
+        assertNull(Bridge.followed(null, "this-phone-01"))
     }
 
     private fun parseQuotedJson(script: String): org.json.JSONObject {

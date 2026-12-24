@@ -33,6 +33,12 @@ class OfflinePlaysTest {
         assertEquals("One", first.getString("track_name"))
         assertEquals("Album", first.getString("release_name"))
         assertFalse(payload.getJSONObject(1).getJSONObject("track_metadata").has("release_name"))
+        for (index in 0 until payload.length()) {
+            assertEquals(
+                "Soundscape Android",
+                payload.getJSONObject(index).getJSONObject("track_metadata").getJSONObject("additional_info").getString("submission_client"),
+            )
+        }
     }
 
     @Test

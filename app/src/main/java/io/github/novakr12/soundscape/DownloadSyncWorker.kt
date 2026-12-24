@@ -24,12 +24,16 @@ class DownloadSyncWorker(context: Context, parameters: WorkerParameters) : Worke
         private const val SYNC_HOURS = 6L
         private const val MAX_WAIT_MS = 5 * 60 * 1000L
         private const val POLL_INTERVAL_MS = 2_000L
+        private const val MOST_SONGS = 20_000
+        private const val MOST_BYTES = 16 * 1024 * 1024
 
         data class SyncOutcome(
             val queued: Int,
             val fetchedTargets: Int,
             val unauthorized: Boolean = false,
             val unreachable: Boolean = false,
+            val unchecked: Int = 0,
+            val gone: Int = 0,
         )
 
         fun constraints(wifiOnly: Boolean): Constraints =
@@ -89,11 +93,13 @@ class DownloadSyncWorker(context: Context, parameters: WorkerParameters) : Worke
             val collected = ArrayList<BridgeTrack>()
             var fetchedTargets = 0
             var anyUnreachable = false
+            val failed = ArrayList<String>()
             for (node in nodes) {
                 if (isStoppedCheck()) break
-                val answer = NoticeWorker.fetch(Car.address(server, node), token)
+                val answer = NoticeWorker.fetch(Car.address(server, node), token, MOST_BYTES)
                 if (answer == null) {
                     anyUnreachable = true
+                    failed.add(node)
                     continue
                 }
                 val (status, body) = answer
@@ -102,12 +108,12 @@ class DownloadSyncWorker(context: Context, parameters: WorkerParameters) : Worke
                     stop(app)
                     return SyncOutcome(0, fetchedTargets, unauthorized = true)
                 }
-                if (status == 200 && body != null) {
-                    val page = Car.page(body)
-                    if (page != null && page.connected) {
-                        fetchedTargets++
-                        collected.addAll(page.songs)
-                    }
+                val page = if (status == 200) Car.page(body, MOST_SONGS) else null
+                if (page != null && page.connected) {
+                    fetchedTargets++
+                    collected.addAll(page.songs)
+                } else {
+                    failed.add(node)
                 }
             }
 
@@ -115,31 +121,41 @@ class DownloadSyncWorker(context: Context, parameters: WorkerParameters) : Worke
                 return SyncOutcome(0, fetchedTargets, unreachable = anyUnreachable && fetchedTargets == 0)
             }
 
-            val missing = PinnedSync.missingTracks(collected, Downloads.states(app))
-            if (missing.isNotEmpty()) {
-                Downloads.add(app, server, missing, background = background)
-                if (background) {
-                    val missingIds = missing.mapTo(HashSet()) { it.trackId }
-                    val deadline = System.currentTimeMillis() + MAX_WAIT_MS
-                    while (!isStoppedCheck() && System.currentTimeMillis() < deadline) {
-                        try {
-                            Thread.sleep(POLL_INTERVAL_MS)
-                        } catch (_: InterruptedException) {
-                            Thread.currentThread().interrupt()
-                            break
-                        }
-                        val states = Downloads.states(app)
-                        if (missingIds.none { states[it] == "waiting" }) break
+            val unchecked = PinnedSync.unchecked(
+                failed,
+                if (!anyUnreachable && failed.any(PinnedSync::isPlaylistNode)) playlistNodes(server, token) else null,
+            )
+            Downloads.resume(app, background)
+            val states = Downloads.states(app)
+            val missing = PinnedSync.missingTracks(collected, states)
+            if (missing.isNotEmpty()) Downloads.add(app, server, missing, background = background)
+            if (background && (missing.isNotEmpty() || "waiting" in states.values)) {
+                val deadline = System.currentTimeMillis() + MAX_WAIT_MS
+                while (!isStoppedCheck() && System.currentTimeMillis() < deadline) {
+                    try {
+                        Thread.sleep(POLL_INTERVAL_MS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        break
                     }
+                    if ("waiting" !in Downloads.states(app).values) break
                 }
             }
 
-            settings.lastDownloadSync = System.currentTimeMillis()
             return SyncOutcome(
                 queued = missing.size,
                 fetchedTargets = fetchedTargets,
                 unreachable = anyUnreachable && fetchedTargets == 0,
+                unchecked = unchecked.size,
+                gone = failed.size - unchecked.size,
             )
+        }
+
+        private fun playlistNodes(server: String, token: String): Set<String>? {
+            val (status, body) = NoticeWorker.fetch(Car.address(server, "playlists"), token) ?: return null
+            val page = if (status == 200) Car.page(body, MOST_SONGS) else null
+            if (page == null || !page.connected) return null
+            return page.items.mapNotNullTo(HashSet()) { (it as? CarEntry.Folder)?.node }
         }
     }
 }

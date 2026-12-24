@@ -1,7 +1,6 @@
 package io.github.novakr12.soundscape
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PlaybackBridgeTest {
@@ -19,7 +18,6 @@ class PlaybackBridgeTest {
             volume = 0.65,
             repeat = "all",
             remote = "Living room",
-            handing = true,
         )
         assertEquals(state, Bridge.parse(PlaybackCodecs.encodePageState(state)))
 
@@ -33,16 +31,6 @@ class PlaybackBridgeTest {
             repeat = "off",
         )
         assertEquals(minimal, Bridge.parse(PlaybackCodecs.encodePageState(minimal)))
-    }
-
-    @Test
-    fun roundTripsHandBack() {
-        val full = HandBack(1, 31.25, true, listOf(first, second), 1_700_000_000_000L)
-        assertEquals(full, PlaybackCodecs.decodeHandBack(PlaybackCodecs.encodeHandBack(full)))
-
-        val plain = HandBack(0, 0.0, false)
-        assertEquals(plain, PlaybackCodecs.decodeHandBack(PlaybackCodecs.encodeHandBack(plain)))
-        assertNull(PlaybackCodecs.decodeHandBack("bad json"))
     }
 
     @Test

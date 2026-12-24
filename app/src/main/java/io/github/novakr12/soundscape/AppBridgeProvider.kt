@@ -18,8 +18,6 @@ class AppBridgeProvider : ContentProvider() {
     data class PlaybackStatus(
         val running: Boolean,
         val playingNatively: Boolean,
-        val playingForPage: Boolean,
-        val handingBack: Boolean,
     )
 
     override fun onCreate() = true
@@ -74,7 +72,6 @@ class AppBridgeProvider : ContentProvider() {
                 Bundle().apply {
                     putBoolean(Settings.TOKEN, snap.connected)
                     putString(Settings.USER, snap.user)
-                    putBoolean(Settings.BACKGROUND, snap.backgroundPlayback)
                     putBoolean(Settings.NOTIFICATIONS, snap.notifications)
                     putBoolean(Settings.WIFI_ONLY, snap.downloadsWifiOnly)
                     putBoolean(Settings.WEEKLY_RECAP, snap.weeklyRecap)
@@ -106,6 +103,11 @@ class AppBridgeProvider : ContentProvider() {
             }
             METHOD_DOWNLOADS_REMOVE_ALL -> {
                 onMainOrNull { Downloads.removeAll(app) } ?: return null
+                Bundle()
+            }
+            METHOD_DOWNLOADS_RESUME -> {
+                val background = extras?.getBoolean(KEY_BACKGROUND, false) ?: false
+                onMainOrNull { Downloads.resume(app, background) } ?: return null
                 Bundle()
             }
             METHOD_DOWNLOADS_WIFI_ONLY -> {
@@ -168,14 +170,16 @@ class AppBridgeProvider : ContentProvider() {
                 Pools.io.execute { OfflinePlays.send(app) }
                 Bundle()
             }
+            METHOD_OFFLINE_PLAYS_CLEAR -> {
+                OfflinePlays.clear(app)
+                Bundle()
+            }
 
             METHOD_PLAYBACK_STATUS -> {
                 val service = Playback.service
                 Bundle().apply {
                     putBoolean(KEY_RUNNING, service != null)
                     putBoolean(KEY_PLAYING_NATIVELY, service?.playingNatively == true)
-                    putBoolean(KEY_PLAYING_FOR_PAGE, service?.playingForPage == true)
-                    putBoolean(KEY_HANDING_BACK, service?.handingBack == true)
                 }
             }
             METHOD_PLAYBACK_STOP_NATIVE -> {
@@ -281,12 +285,14 @@ class AppBridgeProvider : ContentProvider() {
         const val METHOD_DOWNLOADS_ADD = "downloads.add"
         const val METHOD_DOWNLOADS_REMOVE = "downloads.remove"
         const val METHOD_DOWNLOADS_REMOVE_ALL = "downloads.remove_all"
+        const val METHOD_DOWNLOADS_RESUME = "downloads.resume"
         const val METHOD_DOWNLOADS_WIFI_ONLY = "downloads.wifi_only"
         const val METHOD_DOWNLOADS_STATES = "downloads.states"
         const val METHOD_DOWNLOADS_SUMMARY = "downloads.summary"
         const val METHOD_DOWNLOADS_STORED = "downloads.stored"
 
         const val METHOD_OFFLINE_PLAYS_SEND = "offline_plays.send"
+        const val METHOD_OFFLINE_PLAYS_CLEAR = "offline_plays.clear"
 
         const val METHOD_PLAYBACK_STATUS = "playback.status"
         const val METHOD_PLAYBACK_STOP_NATIVE = "playback.stop_native"
@@ -313,8 +319,6 @@ class AppBridgeProvider : ContentProvider() {
         const val KEY_SUMMARY = "summary"
         const val KEY_RUNNING = "running"
         const val KEY_PLAYING_NATIVELY = "playing_natively"
-        const val KEY_PLAYING_FOR_PAGE = "playing_for_page"
-        const val KEY_HANDING_BACK = "handing_back"
         const val KEY_SAVE_QUEUE = "save_queue"
 
         private const val MAIN_WAIT_SECONDS = 5L
@@ -331,8 +335,6 @@ class AppBridgeProvider : ContentProvider() {
             return PlaybackStatus(
                 running = result?.getBoolean(KEY_RUNNING, false) ?: false,
                 playingNatively = result?.getBoolean(KEY_PLAYING_NATIVELY, false) ?: false,
-                playingForPage = result?.getBoolean(KEY_PLAYING_FOR_PAGE, false) ?: false,
-                handingBack = result?.getBoolean(KEY_HANDING_BACK, false) ?: false,
             )
         }
 

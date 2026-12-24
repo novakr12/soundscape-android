@@ -3,6 +3,7 @@ package io.github.novakr12.soundscape
 import android.content.Context
 import android.database.ContentObserver
 import android.net.ConnectivityManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -151,6 +152,12 @@ object Downloads {
         return length > 0 && cache.isCached(key, 0, length)
     }
 
+    internal fun isOnPhone(context: Context, track: BridgeTrack): Boolean {
+        val app = context.applicationContext
+        return LocalLibrary.isLocalTrackId(track.trackId) ||
+            (hasDownloadStore(app) && isWhole(cache(app), track.trackId))
+    }
+
     private fun streamQuality(context: Context): Int {
         val network = context.getSystemService(ConnectivityManager::class.java)
         return if (network.isActiveNetworkMetered) Settings(context).mobileQuality else 0
@@ -161,7 +168,7 @@ object Downloads {
         if (LocalLibrary.isLocalTrackId(track.trackId)) return
         Pools.io.execute {
             val quality = streamQuality(app)
-            if (quality == 0 || (hasDownloadStore(app) && isWhole(cache(app), track.trackId))) return@execute
+            if (quality == 0 || isOnPhone(app, track)) return@execute
             runCatching {
                 val connection = Net.open(
                     Bridge.withQuality(Bridge.streamAddress(server, track), quality),
@@ -267,7 +274,9 @@ object Downloads {
     private fun storedLocked(): List<Stored> = cachedStored ?: known.values.mapNotNull { download ->
         val track = DownloadData.decode(download.request.data) ?: return@mapNotNull null
         Stored(track, download.state, download.bytesDownloaded, download.percentDownloaded)
-    }.also { cachedStored = it }
+    }.also { items -> if (!isDownloading(items)) cachedStored = items }
+
+    fun isDownloading(items: List<Stored>) = items.any { it.state == Download.STATE_DOWNLOADING }
 
     private fun tell() {
         val current = synchronized(lock) { watchers.toList() }
@@ -369,7 +378,7 @@ object Downloads {
         }
         val dm = manager(app)
         val quality = Settings(app).downloadQuality
-        var directQueued = false
+        var added = false
         for (track in tracks) {
             val existing = synchronized(lock) { known[track.trackId] }
             if (existing != null && existing.state != Download.STATE_FAILED) continue
@@ -379,20 +388,38 @@ object Downloads {
                 .setCustomCacheKey(track.trackId)
                 .setData(DownloadData.encode(track))
                 .build()
-            if (background) {
-                dm.addDownload(request)
-                directQueued = true
-            } else {
-                try {
-                    DownloadService.sendAddDownload(app, SongDownloadService::class.java, request, false)
-                } catch (_: IllegalStateException) {
-                    dm.addDownload(request)
-                    directQueued = true
-                }
-            }
+            dm.addDownload(request)
+            added = true
         }
-        if (directQueued) {
-            dm.resumeDownloads()
+        if (!added) return
+        if (background) dm.resumeDownloads() else startQueue(app)
+    }
+
+    fun resume(context: Context, background: Boolean = false) {
+        val app = context.applicationContext
+        if (!SoundscapeApp.isPlaybackProcess(app)) {
+            AppBridgeProvider.call(
+                app,
+                AppBridgeProvider.METHOD_DOWNLOADS_RESUME,
+                extras = Bundle().apply { putBoolean(AppBridgeProvider.KEY_BACKGROUND, background) },
+            )
+            return
+        }
+        if (!hasDownloadStore(app)) return
+        val dm = manager(app)
+        if (synchronized(lock) { known.values.none { !it.isTerminalState } }) return
+        if (background) dm.resumeDownloads() else startQueue(app)
+    }
+
+    private fun startQueue(app: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && manager(app).notMetRequirements != 0) {
+            manager(app).resumeDownloads()
+            return
+        }
+        try {
+            DownloadService.start(app, SongDownloadService::class.java)
+        } catch (_: IllegalStateException) {
+            manager(app).resumeDownloads()
         }
     }
 
@@ -435,7 +462,7 @@ object Downloads {
     internal fun storedWithVersion(context: Context): Pair<List<Stored>, Long> {
         val app = context.applicationContext
         if (!SoundscapeApp.isPlaybackProcess(app)) {
-            val since = synchronized(remoteLock) { remoteStoredVersion }
+            val since = synchronized(remoteLock) { if (isDownloading(remoteStored)) -1L else remoteStoredVersion }
             val result = AppBridgeProvider.call(
                 app,
                 AppBridgeProvider.METHOD_DOWNLOADS_STORED,

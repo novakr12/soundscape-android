@@ -3,8 +3,6 @@ package io.github.novakr12.soundscape
 import android.content.ComponentName
 import android.content.Context
 import android.os.Bundle
-import android.os.Handler
-import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
@@ -15,19 +13,16 @@ import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.SettableFuture
 
 @OptIn(UnstableApi::class)
 internal class PlaybackServiceClient(
     private val context: Context,
-    private val main: Handler,
     private val host: Host,
 ) {
     interface Host {
         fun isAlive(): Boolean
         fun isVisible(): Boolean
         fun isResumed(): Boolean
-        fun isPageNative(): Boolean
         fun isWebReady(): Boolean
         fun currentServer(): String
         fun evalJs(script: String, callback: ((String?) -> Unit)? = null)
@@ -37,24 +32,13 @@ internal class PlaybackServiceClient(
         fun onWaiveRendererIfIdle()
     }
 
-    private data class PendingTakeOver(
-        val state: PageState,
-        val server: String,
-        val token: String,
-        val readAt: Long,
-    )
-
     private val waitingForService = mutableListOf<String>()
     private val waitingSaveQueue = mutableListOf<Pair<String, String>>()
     private var controller: ListenableFuture<MediaController>? = null
     private var connectedController: MediaController? = null
     private var pendingTellPage = false
-    private var pendingTakeOver: PendingTakeOver? = null
-    private var handingBack = false
-    private var askingHandBack = false
+    private var followed: String? = null
     var nativePlaying = false
-        private set
-    var nativeForPage = false
         private set
     private var spectrumWanted = false
 
@@ -63,19 +47,11 @@ internal class PlaybackServiceClient(
         val status = AppBridgeProvider.playbackStatus(context)
         if (status.running) {
             nativePlaying = status.playingNatively
-            nativeForPage = status.playingForPage
             if (nativePlaying) connect()
         } else {
             nativePlaying = false
-            nativeForPage = false
         }
         return nativePlaying
-    }
-
-    fun maybeHandBackIfActive() {
-        if (nativePlaying && host.isVisible() && nativeForPage) {
-            handBackToPage()
-        }
     }
 
     fun setSpectrumWanted(wanted: Boolean) {
@@ -111,9 +87,6 @@ internal class PlaybackServiceClient(
                     if (connectedController === c) connectedController = null
                     controller = null
                     nativePlaying = false
-                    nativeForPage = false
-                    handingBack = false
-                    askingHandBack = false
                 }
             })
             .buildAsync()
@@ -129,12 +102,6 @@ internal class PlaybackServiceClient(
             connectedController = built
             flushWaitingCommands(built)
             watchSpectrum()
-            pendingTakeOver?.let { queued ->
-                pendingTakeOver = null
-                if (!host.isVisible() && !host.isPageNative() && !nativePlaying) {
-                    sendTakeOver(queued.state, queued.server, queued.token, queued.readAt)
-                }
-            }
             if (pendingTellPage) {
                 pendingTellPage = false
                 sendCommand(built, PlaybackBridge.CMD_TELL_PAGE)
@@ -165,23 +132,18 @@ internal class PlaybackServiceClient(
         )
     }
 
-    fun sendTakeOver(state: PageState, server: String, token: String, readAt: Long) {
+    fun followDevice(id: String?) {
+        if (id == null && followed == null) return
         val active = connectedController?.takeIf { it.isConnected }
         if (active == null) {
-            pendingTakeOver = PendingTakeOver(state, server, token, readAt)
-            connect()
+            if (id != null) connect()
             return
         }
-        pendingTakeOver = null
+        followed = id
         sendCommand(
             active,
-            PlaybackBridge.CMD_TAKE_OVER,
-            Bundle().apply {
-                putString(PlaybackBridge.KEY_STATE_JSON, PlaybackCodecs.encodePageState(state))
-                putString(PlaybackBridge.KEY_SERVER, server)
-                putString(PlaybackBridge.KEY_TOKEN, token)
-                putLong(PlaybackBridge.KEY_READ_AT, readAt)
-            },
+            PlaybackBridge.CMD_FOLLOW_DEVICE,
+            Bundle().apply { putString(PlaybackBridge.KEY_DEVICE_ID, id) },
         )
     }
 
@@ -209,54 +171,12 @@ internal class PlaybackServiceClient(
         connect()
     }
 
-    fun handOverToPhone() {
-        if (host.isPageNative() || !host.isWebReady()) return
-        if (!Settings(context).backgroundPlayback) return
-        val token = Settings(context).token ?: return
-        if (nativePlaying) return
-        if (connectedController == null && !AppBridgeProvider.playbackStatus(context).running) return
-        val asked = SystemClock.elapsedRealtime()
-        host.evalJs(Bridge.READ) { result ->
-            if (!host.isAlive()) return@evalJs
-            val state = Bridge.parse(result) ?: return@evalJs
-            if (state.playing && state.remote == null && !host.isVisible()) {
-                sendTakeOver(state, host.currentServer(), token, asked)
-            }
-        }
-    }
-
-    fun handBackToPage() {
-        val active = connectedController?.takeIf { it.isConnected } ?: return
-        if (handingBack || askingHandBack || !host.isWebReady()) return
-        askingHandBack = true
-        val future = active.sendCustomCommand(PlaybackBridge.CMD_HAND_BACK_STATE, Bundle.EMPTY)
-        future.addListener({
-            askingHandBack = false
-            if (!host.isWebReady()) return@addListener
-            val backJson = runCatching { future.get().extras.getString(PlaybackBridge.KEY_HAND_BACK_JSON) }.getOrNull()
-            val back = PlaybackCodecs.decodeHandBack(backJson) ?: return@addListener
-            host.evalJs(Bridge.handBack(back)) { result ->
-                if (!host.isAlive() || result != "true") return@evalJs
-                if (back.at == null) {
-                    sendCommand(active, PlaybackBridge.CMD_HAND_BACK_FINISH)
-                    return@evalJs
-                }
-                handingBack = true
-                sendCommand(active, PlaybackBridge.CMD_HAND_BACK_START)
-                watchHandBack(SystemClock.elapsedRealtime())
-            }
-        }, ContextCompat.getMainExecutor(context))
-    }
-
     fun resetState() {
         waitingForService.clear()
         waitingSaveQueue.clear()
         pendingTellPage = false
-        pendingTakeOver = null
+        followDevice(null)
         nativePlaying = false
-        nativeForPage = false
-        handingBack = false
-        askingHandBack = false
         spectrumWanted = false
         watchSpectrum()
     }
@@ -264,37 +184,10 @@ internal class PlaybackServiceClient(
     fun release() {
         waitingForService.clear()
         waitingSaveQueue.clear()
-        pendingTakeOver = null
+        followDevice(null)
         connectedController = null
         controller?.let { MediaController.releaseFuture(it) }
         controller = null
-    }
-
-    private fun watchHandBack(started: Long) {
-        main.postDelayed({
-            if (!host.isWebReady() || !handingBack) return@postDelayed
-            val active = connectedController?.takeIf { it.isConnected }
-            if (active == null) {
-                handingBack = false
-                return@postDelayed
-            }
-            if (!host.isVisible()) {
-                host.evalJs(Bridge.command("pause"))
-                handingBack = false
-                sendCommand(active, PlaybackBridge.CMD_HAND_BACK_ABANDON)
-                return@postDelayed
-            }
-            host.evalJs(Bridge.READ) { result ->
-                if (!host.isAlive() || !handingBack) return@evalJs
-                val waited = SystemClock.elapsedRealtime() - started
-                if (Bridge.handBackDone(Bridge.parse(result)) || waited > HAND_BACK_WITHIN_MS) {
-                    handingBack = false
-                    sendCommand(active, PlaybackBridge.CMD_HAND_BACK_FINISH)
-                } else {
-                    watchHandBack(started)
-                }
-            }
-        }, HAND_BACK_STEP_MS)
     }
 
     private fun flushWaitingCommands(target: MediaController) {
@@ -355,25 +248,8 @@ internal class PlaybackServiceClient(
                 }
                 Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
-            PlaybackBridge.ACTION_READ_PAGE -> {
-                val future = SettableFuture.create<SessionResult>()
-                if (!host.isWebReady()) {
-                    future.set(SessionResult(SessionResult.RESULT_SUCCESS, Bundle()))
-                } else {
-                    host.evalJs(Bridge.READ) { raw ->
-                        future.set(
-                            SessionResult(
-                                SessionResult.RESULT_SUCCESS,
-                                Bundle().apply { putString(PlaybackBridge.KEY_STATE_JSON, raw) },
-                            ),
-                        )
-                    }
-                }
-                future
-            }
             PlaybackBridge.ACTION_NATIVE_STATE -> {
                 nativePlaying = args.getBoolean(PlaybackBridge.KEY_PLAYING_NATIVELY, false)
-                nativeForPage = args.getBoolean(PlaybackBridge.KEY_PLAYING_FOR_PAGE, false)
                 if (nativePlaying) {
                     host.onNativePlaying()
                     if ((!host.isResumed() || !host.isVisible()) && host.isWebReady()) {
@@ -389,10 +265,5 @@ internal class PlaybackServiceClient(
             }
             else -> Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
         }
-    }
-
-    companion object {
-        private const val HAND_BACK_STEP_MS = 50L
-        private const val HAND_BACK_WITHIN_MS = 7000L
     }
 }

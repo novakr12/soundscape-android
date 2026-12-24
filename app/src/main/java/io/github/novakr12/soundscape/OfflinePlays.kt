@@ -13,6 +13,7 @@ object OfflinePlays {
     private const val BATCH_SIZE = 1000
     private const val MAX_BATCHES = (LONGEST / BATCH_SIZE) + 1
     private const val FILE = "offline-plays.json"
+    private const val CLIENT = "Soundscape Android"
     private val lock = Any()
     private val sending = AtomicBoolean(false)
 
@@ -21,6 +22,7 @@ object OfflinePlays {
         for (play in plays) {
             val metadata = JSONObject().put("artist_name", play.artist).put("track_name", play.title)
             play.album?.let { metadata.put("release_name", it) }
+            metadata.put("additional_info", JSONObject().put("submission_client", CLIENT))
             payload.put(JSONObject().put("listened_at", play.playedAt).put("track_metadata", metadata))
         }
         return JSONObject().put("listen_type", "import").put("payload", payload).toString()
@@ -97,6 +99,8 @@ object OfflinePlays {
         val plays = waiting(context) + OfflinePlay(track.artist, track.title, track.album, playedAt)
         writeLocked(context, plays)
     }
+
+    fun clear(context: Context) = synchronized(lock) { writeLocked(context, emptyList()) }
 
     fun send(context: Context) {
         val app = context.applicationContext

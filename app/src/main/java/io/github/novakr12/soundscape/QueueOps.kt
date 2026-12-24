@@ -26,16 +26,31 @@ data class SavedQueue(
     val unshuffled: List<BridgeTrack>? = null,
 )
 
+enum class AfterError { WAIT, SKIP, STOP }
+
 object QueueOps {
     const val QUEUE_FILE = "player-queue.json"
     const val PLAY_HANDOFF_PREFIX = "play-handoff-"
     const val DOWNLOADS_HANDOFF_PREFIX = "downloads-handoff-"
     const val INLINE_TRACKS_LIMIT_BYTES = 64 * 1024
+    private const val MOST_ERRORS_IN_A_ROW = 3
     private const val HANDOFF_STALE_MS = 5 * 60 * 1000L
     private val HANDOFF_FILE_REGEX = Regex("^play-handoff-\\d+\\.json$")
     private val DOWNLOADS_HANDOFF_FILE_REGEX = Regex("^downloads-handoff-\\d+\\.json$")
     private val REPEAT_MODES = setOf("off", "all", "one")
     private val fileLock = Any()
+
+    fun afterError(
+        serverAway: Boolean,
+        wantsToPlay: Boolean,
+        nextOnPhone: Boolean,
+        hasNext: Boolean,
+        errorsInARow: Int,
+    ): AfterError = when {
+        serverAway && !(wantsToPlay && nextOnPhone) -> AfterError.WAIT
+        hasNext && errorsInARow < MOST_ERRORS_IN_A_ROW -> AfterError.SKIP
+        else -> AfterError.STOP
+    }
 
     fun removeUpcoming(
         tracks: List<BridgeTrack>,

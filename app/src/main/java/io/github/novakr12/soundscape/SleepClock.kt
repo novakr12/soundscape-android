@@ -32,9 +32,6 @@ class SleepClock {
     val isAfterSong: Boolean
         get() = afterSong
 
-    val isFading: Boolean
-        get() = fadeStartedMs != null
-
     fun set(mode: SleepMode, nowMs: Long) {
         fadeStartedMs = null
         fadeFrom = 1.0

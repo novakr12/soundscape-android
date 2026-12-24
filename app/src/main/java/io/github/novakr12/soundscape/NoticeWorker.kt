@@ -124,13 +124,18 @@ class NoticeWorker(context: Context, parameters: WorkerParameters) : Worker(cont
             }
         }
 
-        fun fetch(address: String, token: String?): Pair<Int, String?>? = runCatching {
+        fun fetch(
+            address: String,
+            token: String?,
+            maxBytes: Int = Net.DEFAULT_MAX_BYTES,
+        ): Pair<Int, String?>? = runCatching {
             val answer = Net.get(
                 address = address,
                 token = token,
                 connectTimeoutMs = 15_000,
                 readTimeoutMs = 15_000,
                 accept = "application/json",
+                maxBytes = maxBytes,
             )
             answer.status to answer.body
         }.getOrNull()

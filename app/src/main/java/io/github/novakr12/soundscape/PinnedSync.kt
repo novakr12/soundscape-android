@@ -64,6 +64,9 @@ object PinnedSync {
     fun hasWork(pinned: List<PinnedTarget>, autoSyncLoved: Boolean): Boolean =
         targetNodes(pinned, autoSyncLoved).isNotEmpty()
 
+    fun unchecked(failed: List<String>, playlists: Set<String>?): List<String> =
+        failed.filterNot { isPlaylistNode(it) && playlists != null && it !in playlists }
+
     fun missingTracks(fetched: List<BridgeTrack>, existingStates: Map<String, String>): List<BridgeTrack> {
         val seen = linkedSetOf<String>()
         val result = ArrayList<BridgeTrack>()
