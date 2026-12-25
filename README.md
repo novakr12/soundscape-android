@@ -1,4 +1,8 @@
-# Soundscape for Android
+<p align="center">
+  <img src="screenshots/logo.svg" width="96" alt="Soundscape for Android logo">
+</p>
+
+<h1 align="center">Soundscape for Android</h1>
 
 Android app for [Soundscape](https://github.com/novakr12/soundscape) (requires Android 8.0+).
 
