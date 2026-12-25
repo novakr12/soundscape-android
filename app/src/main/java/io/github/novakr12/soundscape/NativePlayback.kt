@@ -410,7 +410,7 @@ internal class NativePlayback(
     private fun changed() {
         if (service.native !== this) return
         link?.reportSoon()
-        service.sendReportToPage(report())
+        if (service.pageVisible) service.sendReportToPage(report())
         if (live) service.updateDiscord()
     }
 

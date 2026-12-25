@@ -132,6 +132,15 @@ class DownloadsActivity : AppCompatActivity() {
         show()
     }
 
+    override fun onStop() {
+        if (connectedController != null) {
+            connectedController = null
+            controller?.let { MediaController.releaseFuture(it) }
+            controller = null
+        }
+        super.onStop()
+    }
+
     override fun onDestroy() {
         Downloads.unwatch(this, refresh)
         main.removeCallbacksAndMessages(null)
@@ -264,7 +273,8 @@ class DownloadsActivity : AppCompatActivity() {
         val future = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java)))
             .setListener(object : MediaController.Listener {
                 override fun onDisconnected(c: MediaController) {
-                    if (connectedController === c) connectedController = null
+                    if (connectedController !== c) return
+                    connectedController = null
                     controller = null
                 }
             })

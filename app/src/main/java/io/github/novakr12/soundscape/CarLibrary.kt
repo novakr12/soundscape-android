@@ -8,6 +8,7 @@ import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaConstants
@@ -66,7 +67,13 @@ class CarLibrary(
         }.build()
         return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
             .setAvailableSessionCommands(commands)
-            .setAvailablePlayerCommands(base.availablePlayerCommands)
+            .setAvailablePlayerCommands(
+                if (controller.connectionHints.getBoolean(PlaybackBridge.HINT_PAGE_CLIENT, false)) {
+                    Player.Commands.EMPTY
+                } else {
+                    base.availablePlayerCommands
+                },
+            )
             .build()
     }
 

@@ -82,6 +82,10 @@ class PlaybackService : MediaLibraryService() {
     internal var native: NativePlayback? = null
 
     @Volatile
+    internal var pageVisible = false
+        private set
+
+    @Volatile
     internal var destroyed = false
 
     val playingNatively: Boolean get() = native?.live == true
@@ -164,6 +168,7 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
             PlaybackBridge.ACTION_WATCH_SPECTRUM -> {
+                pageVisible = args.getBoolean(PlaybackBridge.KEY_VISIBLE)
                 watchSpectrum(args.getBoolean(PlaybackBridge.KEY_ON))
                 SessionResult(SessionResult.RESULT_SUCCESS)
             }

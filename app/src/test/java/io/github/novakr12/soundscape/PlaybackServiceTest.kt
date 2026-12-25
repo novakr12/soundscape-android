@@ -1,10 +1,13 @@
 package io.github.novakr12.soundscape
 
+import android.content.ComponentName
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.os.Looper
 import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.scheduler.Requirements
+import androidx.media3.session.MediaSession
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +24,7 @@ import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowApplication
 import org.robolectric.shadows.ShadowNetwork
+import java.lang.reflect.Method
 import java.net.ServerSocket
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
@@ -317,5 +321,78 @@ class PlaybackServiceTest {
         assertEquals(250, playback.player.currentMediaItemIndex)
         assertEquals(300, playback.tracks.size)
         assertEquals(300, playback.player.mediaItemCount)
+    }
+
+    @Test
+    fun theAppConnectsAgainWhenThePlayerLostIt() {
+        fun fieldOf(target: Any, name: String): Any {
+            var type: Class<*>? = target.javaClass
+            while (type != null) {
+                val owner = type
+                val found = runCatching { owner.getDeclaredField(name) }.getOrNull()
+                if (found != null) {
+                    found.isAccessible = true
+                    found.get(target)?.let { return it }
+                }
+                type = owner.superclass
+            }
+            throw AssertionError("There is no field $name")
+        }
+
+        fun methodOf(target: Any, name: String, parameter: Class<*>? = null): Method {
+            var type: Class<*>? = target.javaClass
+            while (type != null) {
+                val owner = type
+                val found = if (parameter == null) {
+                    runCatching { owner.getDeclaredMethod(name) }.getOrNull()
+                } else {
+                    runCatching { owner.getDeclaredMethod(name, parameter) }.getOrNull()
+                }
+                if (found != null) {
+                    found.isAccessible = true
+                    return found
+                }
+                type = owner.superclass
+            }
+            throw AssertionError("There is no method $name")
+        }
+
+        fun pageClients() = service.session.connectedControllers.filter {
+            it.connectionHints.getBoolean(PlaybackBridge.HINT_PAGE_CLIENT, false)
+        }
+
+        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(
+            ComponentName(service, PlaybackService::class.java),
+            service.onBind(Intent("androidx.media3.session.MediaSessionService")),
+        )
+        val told = CopyOnWriteArrayList<String>()
+        val client = PlaybackServiceClient(
+            service,
+            object : PlaybackServiceClient.Host {
+                override fun isAlive(): Boolean = true
+                override fun isVisible(): Boolean = true
+                override fun isResumed(): Boolean = true
+                override fun isWebReady(): Boolean = true
+                override fun currentServer(): String = ""
+                override fun evalJs(script: String, callback: ((String?) -> Unit)?) {
+                    told.add(script)
+                }
+                override fun onFollowSoon() = Unit
+                override fun onNativePlaying() = Unit
+                override fun onPauseWebIfIdle() = Unit
+                override fun onWaiveRendererIfIdle() = Unit
+            },
+        )
+        client.requestTellPage()
+        waitFor { told.isNotEmpty() }
+        val page = pageClients().single()
+        val stub = fieldOf(fieldOf(service.session, "impl"), "sessionStub")
+        val manager = methodOf(stub, "getConnectedControllersManager").invoke(stub)!!
+        methodOf(manager, "removeController", MediaSession.ControllerInfo::class.java).invoke(manager, page)
+        assertTrue(pageClients().isEmpty())
+        told.clear()
+        client.requestTellPage()
+        waitFor { told.isNotEmpty() }
+        client.release()
     }
 }

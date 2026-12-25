@@ -106,6 +106,7 @@ object PlaybackBridge {
     const val KEY_INDEX = "index"
     const val KEY_SCRIPT = "script"
     const val KEY_ON = "on"
+    const val KEY_VISIBLE = "visible"
     const val KEY_BINS = "bins"
     const val KEY_PLAYING_NATIVELY = "playing_natively"
     const val KEY_REQUEST_ID = "request_id"

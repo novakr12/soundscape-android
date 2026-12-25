@@ -3,6 +3,8 @@ package io.github.novakr12.soundscape
 import android.content.ComponentName
 import android.content.Context
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
@@ -32,6 +34,7 @@ internal class PlaybackServiceClient(
         fun onWaiveRendererIfIdle()
     }
 
+    private val main = Handler(Looper.getMainLooper())
     private val waitingForService = mutableListOf<String>()
     private val waitingSaveQueue = mutableListOf<Pair<String, String>>()
     private var controller: ListenableFuture<MediaController>? = null
@@ -64,7 +67,10 @@ internal class PlaybackServiceClient(
         sendCommand(
             active,
             PlaybackBridge.CMD_WATCH_SPECTRUM,
-            Bundle().apply { putBoolean(PlaybackBridge.KEY_ON, host.isVisible() && spectrumWanted) },
+            Bundle().apply {
+                putBoolean(PlaybackBridge.KEY_ON, host.isVisible() && spectrumWanted)
+                putBoolean(PlaybackBridge.KEY_VISIBLE, host.isVisible())
+            },
         )
     }
 
@@ -84,7 +90,8 @@ internal class PlaybackServiceClient(
                 ): ListenableFuture<SessionResult> = handleServiceEvent(command, args)
 
                 override fun onDisconnected(c: MediaController) {
-                    if (connectedController === c) connectedController = null
+                    if (connectedController !== c) return
+                    connectedController = null
                     controller = null
                     nativePlaying = false
                 }
@@ -221,7 +228,17 @@ internal class PlaybackServiceClient(
     }
 
     private fun sendCommand(target: MediaController, command: SessionCommand, args: Bundle = Bundle.EMPTY) {
-        target.sendCustomCommand(command, args)
+        val answer = target.sendCustomCommand(command, args)
+        main.postDelayed({ if (!answer.isDone && connectedController === target) reconnect() }, ANSWER_WITHIN_MS)
+    }
+
+    private fun reconnect() {
+        val lost = controller
+        connectedController = null
+        controller = null
+        pendingTellPage = true
+        lost?.let { MediaController.releaseFuture(it) }
+        connect()
     }
 
     private fun handleServiceEvent(command: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
@@ -265,5 +282,9 @@ internal class PlaybackServiceClient(
             }
             else -> Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
         }
+    }
+
+    private companion object {
+        const val ANSWER_WITHIN_MS = 2_000L
     }
 }

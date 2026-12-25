@@ -241,8 +241,8 @@ class PlayerActivity : AppCompatActivity() {
         if (!webDestroyed && ::web.isInitialized) {
             web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         }
-        if (pageBridge.pageNative) serviceClient.requestTellPage()
         serviceClient.watchSpectrum()
+        if (pageBridge.pageNative) serviceClient.requestTellPage()
         main.removeCallbacks(tick)
         main.post(tick)
     }
