@@ -253,11 +253,12 @@ object Remote {
 
     private fun take(item: JSONObject): RemoteCommand? {
         val list = item.optJSONArray("tracks") ?: return null
-        val tracks = (0 until minOf(list.length(), MOST_TRACKS)).mapNotNull { index ->
-            list.optJSONObject(index)?.let(::track)
-        }
-        val position = item.optInt("position", -1)
-        if (tracks.isEmpty() || position !in tracks.indices) return null
+        val read = (0 until minOf(list.length(), MOST_TRACKS)).map { index -> list.optJSONObject(index)?.let(::track) }
+        val tracks = read.filterNotNull()
+        val asked = item.optInt("position", -1)
+        if (asked !in read.indices) return null
+        val position = read.take(asked).count { it != null }
+        if (position !in tracks.indices) return null
         return RemoteCommand.Take(
             tracks,
             position,

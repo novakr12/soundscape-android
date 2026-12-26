@@ -8,6 +8,7 @@ import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.scheduler.Requirements
 import androidx.media3.session.MediaSession
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +29,7 @@ import java.lang.reflect.Method
 import java.net.ServerSocket
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
@@ -37,6 +39,7 @@ class PlaybackServiceTest {
     private lateinit var controller: ServiceController<PlaybackService>
     private lateinit var service: PlaybackService
     private var web: ServerSocket? = null
+    private val bodies = CopyOnWriteArrayList<String>()
 
     private fun tracks(count: Int) = (0 until count).map {
         BridgeTrack("t$it", "s$it", "Song $it", "Band", null, null, 200.0, 1.0)
@@ -51,7 +54,9 @@ class PlaybackServiceTest {
                     socket.accept().use { client ->
                         val input = client.getInputStream().bufferedReader()
                         val path = input.readLine().split(" ")[1]
-                        while (input.readLine().isNotEmpty()) Unit
+                        val headers = generateSequence { input.readLine().ifEmpty { null } }.toList()
+                        val length = headers.firstNotNullOfOrNull { it.substringAfter("Content-Length: ", "").toIntOrNull() }
+                        if (length != null) bodies.add((1..length).map { input.read().toChar() }.joinToString(""))
                         val (status, body) = answer(path)
                         client.getOutputStream().write(
                             "HTTP/1.1 $status X\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body".toByteArray(),
@@ -234,6 +239,26 @@ class PlaybackServiceTest {
     }
 
     @Test
+    fun seekingOnTheFollowedDeviceMovesTheShownPlaceAndTellsItOnce() {
+        val sent = CopyOnWriteArrayList<String>()
+        follow(sent)
+        bodies.clear()
+        service.session.player.seekTo(90_000L)
+        assertTrue(service.session.player.currentPosition in 90_000L..95_000L)
+        waitFor { "/api/devices/command" in sent }
+        repeat(20) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        assertEquals(1, sent.count { it == "/api/devices/command" })
+        val body = JSONObject(bodies.single { "living-room-1" in it })
+        assertEquals("living-room-1", body.getString("to"))
+        assertEquals("seek", body.getJSONObject("command").getString("do"))
+        assertEquals(90.0, body.getJSONObject("command").getDouble("time"), 0.0)
+        assertEquals("far", service.session.player.currentMediaItem?.mediaId)
+    }
+
+    @Test
     fun aSongChosenInTheCarLeavesTheFollowedDeviceAlone() {
         val sent = CopyOnWriteArrayList<String>()
         val server = follow(sent)
@@ -394,5 +419,67 @@ class PlaybackServiceTest {
         client.requestTellPage()
         waitFor { told.isNotEmpty() }
         client.release()
+    }
+
+    @Test
+    fun keepsAPlayTheServerMissedAndSendsItLater() {
+        val down = AtomicBoolean(true)
+        val server = serve { if (down.get()) 502 to "" else 200 to "" }
+        Settings.local(service).server = server
+        Settings.local(service).token = "secret"
+        OfflinePlays.clear(service)
+        service.report("play", tracks(3)[0], server, "secret")
+        waitFor { OfflinePlays.waiting(service).size == 1 }
+        service.report("play", tracks(3)[1], server, "secret")
+        waitFor { OfflinePlays.waiting(service).size == 2 }
+        assertEquals(listOf("Song 0", "Song 1"), OfflinePlays.waiting(service).map { it.title })
+        OfflinePlays.send(service)
+        assertEquals(2, OfflinePlays.waiting(service).size)
+        bodies.clear()
+        down.set(false)
+        service.report("play", tracks(3)[2], server, "secret")
+        waitFor { OfflinePlays.waiting(service).isEmpty() }
+        val payload = JSONObject(bodies.single { "listen_type" in it }).getJSONArray("payload")
+        assertEquals(
+            listOf("Song 0", "Song 1"),
+            (0 until payload.length()).map {
+                payload.getJSONObject(it).getJSONObject("track_metadata").getString("track_name")
+            },
+        )
+    }
+
+    @Test
+    fun queueChangesReachThePlayerAndTheListAlike() {
+        val playback = play(CarLibrary.OFFLINE)
+        fun ids() = (0 until playback.player.mediaItemCount).map { playback.player.getMediaItemAt(it).mediaId }
+        val extra = BridgeTrack("extra", "s-extra", "Extra", "Band", null, null, 200.0, 1.0)
+        playback.obeyHere(RemoteCommand.Enqueue(extra, true))
+        assertEquals(listOf("t0", "t1", "extra", "t2", "t3", "t4", "t5"), ids())
+        playback.obeyHere(RemoteCommand.Remove(2))
+        assertEquals(listOf("t0", "t1", "extra", "t3", "t4", "t5"), ids())
+        playback.obeyHere(RemoteCommand.Move(1, 3))
+        assertEquals(listOf("t0", "t1", "t3", "t4", "extra", "t5"), ids())
+        assertEquals(ids(), playback.tracks.map { it.trackId })
+        assertEquals("t1", playback.player.currentMediaItem?.mediaId)
+        playback.obeyHere(RemoteCommand.Jump(3))
+        assertEquals("extra", playback.player.currentMediaItem?.mediaId)
+    }
+
+    @Test
+    fun theQueueComesBackPausedAfterTheServiceWasClosed() {
+        val closed = ServerSocket(0).use { it.localPort }
+        val server = "http://127.0.0.1:$closed"
+        Settings.local(service).token = "secret"
+        play(server, position = 3, time = 42.0)
+        controller.destroy()
+        controller = Robolectric.buildService(PlaybackService::class.java).create()
+        service = controller.get()
+        assertNull(service.native)
+        PlaybackService::class.java.getDeclaredMethod("maybeRestoreQueue").apply { isAccessible = true }.invoke(service)
+        val player = service.native!!.player
+        assertEquals("t3", player.currentMediaItem?.mediaId)
+        assertEquals(6, player.mediaItemCount)
+        assertEquals(42_000L, player.currentPosition)
+        assertFalse(player.playWhenReady)
     }
 }

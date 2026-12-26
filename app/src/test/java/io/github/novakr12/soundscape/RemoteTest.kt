@@ -45,6 +45,24 @@ class RemoteTest {
     }
 
     @Test
+    fun takesTheChosenSongWhenAnEarlierOneCannotBeRead() {
+        fun chosen(position: Int): String {
+            val take = Remote.command(
+                JSONObject(
+                    """{"do":"take","position":$position,"tracks":[
+                        {"trackId":"a","title":"One","artist":"Band"},{"trackId":"b"},
+                        {"trackId":"c","title":"Three","artist":"Band"},{"trackId":"d","title":"Four","artist":"Band"}
+                    ]}""",
+                ),
+            ) as RemoteCommand.Take
+            return take.tracks[take.position].trackId
+        }
+        assertEquals("a", chosen(0))
+        assertEquals("c", chosen(2))
+        assertEquals("d", chosen(3))
+    }
+
+    @Test
     fun readsASongToQueueUp() {
         val next = Remote.command(
             JSONObject("""{"do":"enqueue","next":true,"track":{"trackId":"a","title":"One","artist":"Band","songId":"nav-1","level":0.5}}"""),
