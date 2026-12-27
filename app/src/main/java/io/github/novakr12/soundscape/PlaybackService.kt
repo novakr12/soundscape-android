@@ -519,7 +519,9 @@ class PlaybackService : MediaLibraryService() {
             .setLoadControl(loadControl)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(this)
-                    .setDataSourceFactory(Downloads.playing(this))
+                    .setDataSourceFactory(Downloads.playing(this) { trackId, transcoding ->
+                        native?.transcoding?.run { if (transcoding == null) remove(trackId) else put(trackId, transcoding) }
+                    })
                     .setLoadErrorHandlingPolicy(
                         PatientRetries({ native?.waitingUntil ?: 0L }) { error ->
                             native?.badStatus = error is HttpDataSource.InvalidResponseCodeException

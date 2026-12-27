@@ -78,4 +78,22 @@ class DownloadedFirstTest {
         assertEquals(setOf<Byte>(2), read(playing, 500))
         assertEquals(setOf<Byte>(1), read(player(), 500))
     }
+
+    @Test
+    fun tellsWhatIsTranscodedOnlyWhileStreaming() {
+        val label = "FLAC 1024 to Opus 160 kbps"
+        val heard = mutableListOf<Pair<String, String?>>()
+        fun play() {
+            val streaming = Downloads.downloadedFirst(cache) {
+                object : DataSource by ByteArrayDataSource(streamed) {
+                    override fun getResponseHeaders() = mapOf("X-Soundscape-Transcoding" to listOf(label))
+                }
+            }
+            read(Downloads.Transcoded(streaming.createDataSource()) { id, text -> heard += id to text }, 0)
+        }
+        play()
+        download(spec())
+        play()
+        assertEquals(listOf("song" to label, "song" to null), heard)
+    }
 }

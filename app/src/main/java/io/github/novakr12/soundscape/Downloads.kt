@@ -12,6 +12,7 @@ import androidx.core.net.toUri
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.Cache
@@ -35,6 +36,7 @@ object Downloads {
     private const val ADD_CHUNK_SIZE = 200
     private const val REMOVE_CHUNK_SIZE = 500
     private const val STREAMED = "streamed:"
+    private const val TRANSCODING = "x-soundscape-transcoding"
     private val lock = Any()
     private val version = AtomicLong(1L)
     private var appContext: Context? = null
@@ -116,7 +118,7 @@ object Downloads {
         }
     }
 
-    fun playing(context: Context): DataSource.Factory {
+    fun playing(context: Context, onOpened: (String, String?) -> Unit): DataSource.Factory {
         val app = context.applicationContext
         val server = withToken(app)
         val downstream = DataSource.Factory {
@@ -130,7 +132,24 @@ object Downloads {
                 downloadedFirst(cache(app), upstream).createDataSource()
             }
         }
-        return androidx.media3.datasource.DefaultDataSource.Factory(app, downstream)
+        val source = androidx.media3.datasource.DefaultDataSource.Factory(app, downstream)
+        return DataSource.Factory { Transcoded(source.createDataSource(), onOpened) }
+    }
+
+    internal class Transcoded(
+        private val source: DataSource,
+        private val onOpened: (String, String?) -> Unit,
+    ) : DataSource by source {
+        override fun getResponseHeaders(): Map<String, List<String>> = source.responseHeaders
+
+        override fun open(dataSpec: DataSpec): Long {
+            val length = source.open(dataSpec)
+            dataSpec.key?.let { trackId ->
+                val header = source.responseHeaders.entries.firstOrNull { it.key.equals(TRANSCODING, ignoreCase = true) }
+                onOpened(trackId, header?.value?.firstOrNull())
+            }
+            return length
+        }
     }
 
     internal fun downloadedFirst(cache: Cache, upstream: DataSource.Factory): CacheDataSource.Factory {

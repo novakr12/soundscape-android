@@ -35,6 +35,7 @@ data class RemoteSnapshot(
     val shuffle: Boolean? = null,
     val sleep: SleepSnapshot? = null,
     val loading: Boolean = false,
+    val transcoding: String? = null,
 )
 
 class EventReader {
@@ -147,6 +148,7 @@ object Remote {
             .put("repeat", snapshot.repeat?.takeIf { it in REPEAT_MODES } ?: JSONObject.NULL)
             .put("shuffle", snapshot.shuffle ?: JSONObject.NULL)
             .put("sleep", sleepJson(snapshot.sleep))
+            .put("transcoding", snapshot.transcoding ?: JSONObject.NULL)
             .put(
                 "upNext",
                 JSONArray().apply {

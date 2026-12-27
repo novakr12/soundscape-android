@@ -16,6 +16,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 @OptIn(UnstableApi::class)
 internal class NativePlayback(
@@ -47,6 +48,7 @@ internal class NativePlayback(
 
     @Volatile
     var badStatus = false
+    val transcoding = ConcurrentHashMap<String, String>()
     private var answersSince = 0L
     private var songIsBroken = false
     private val askAgain = Runnable { askServer() }
@@ -443,6 +445,7 @@ internal class NativePlayback(
             shuffle = unshuffled != null,
             sleep = sleep.snapshot(SystemClock.elapsedRealtime()),
             loading = loading,
+            transcoding = track?.let { transcoding[it.trackId] },
         )
     }
 

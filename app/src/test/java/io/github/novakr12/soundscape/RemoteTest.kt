@@ -111,7 +111,7 @@ class RemoteTest {
             Remote.report(
                 "phone000001",
                 "x",
-                RemoteSnapshot(song, true, 1.0, 200.0, 0.5, "all", upNext, shuffle = true, sleep = SleepSnapshot.Remaining(45.5)),
+                RemoteSnapshot(song, true, 1.0, 200.0, 0.5, "all", upNext, shuffle = true, sleep = SleepSnapshot.Remaining(45.5), transcoding = "FLAC 1024 to Opus 160 kbps"),
             ),
         )
             .getJSONObject("state")
@@ -119,6 +119,7 @@ class RemoteTest {
         assertTrue(state.getBoolean("shuffle"))
         assertEquals("time", state.getJSONObject("sleep").getString("kind"))
         assertEquals(45.5, state.getJSONObject("sleep").getDouble("left"), 0.0)
+        assertEquals("FLAC 1024 to Opus 160 kbps", state.getString("transcoding"))
         assertEquals(10, state.getJSONArray("upNext").length())
         assertEquals("Next 1", state.getJSONArray("upNext").getJSONObject(0).getString("title"))
         assertFalse(state.getJSONArray("upNext").getJSONObject(0).has("cover"))
@@ -130,6 +131,7 @@ class RemoteTest {
         assertTrue(plain.isNull("repeat"))
         assertTrue(plain.isNull("shuffle"))
         assertTrue(plain.isNull("sleep"))
+        assertTrue(plain.isNull("transcoding"))
         assertEquals(0, plain.getJSONArray("upNext").length())
     }
 
