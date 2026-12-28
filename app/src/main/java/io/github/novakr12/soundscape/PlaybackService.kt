@@ -50,6 +50,8 @@ class PlaybackService : MediaLibraryService() {
     private val reporter = Pools.serial("soundscape-report")
     private var discord: DiscordLink? = null
     private val equalizer = EqualizerAudioProcessor()
+    private var stopOutputEq: (() -> Unit)? = null
+    private var outputDevice: OutputDevice? = null
     private val spectrum = Spectrum()
     private var spectrumSent: ByteArray? = null
     private val showSpectrum = object : Runnable {
@@ -93,6 +95,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         equalizer.update(Settings(this).equalizer)
+        stopOutputEq = AudioOutputEq.register(this, ::switchEqualizerToOutput)
         pagePlayer = PagePlayer(
             Looper.getMainLooper(),
             send = ::steerPage,
@@ -294,7 +297,32 @@ class PlaybackService : MediaLibraryService() {
     }
 
     fun applyEqualizer() {
-        equalizer.update(Settings(this).equalizer)
+        val settings = Settings(this)
+        val state = settings.equalizer
+        equalizer.update(state)
+        rememberEqualizerForOutput(settings, state)
+    }
+
+    private fun switchEqualizerToOutput(device: OutputDevice) {
+        outputDevice = device
+        val settings = Settings(this)
+        if (!settings.autoSwitchEqByOutput) return
+        val saved = settings.equalizerForOutput(device.key) ?: return
+        equalizer.update(saved)
+        settings.equalizer = saved
+    }
+
+    private fun rememberEqualizerForOutput(settings: Settings, state: EqualizerState) {
+        if (!settings.autoSwitchEqByOutput) return
+        val key = currentOutputKey() ?: return
+        settings.setEqualizerForOutput(key, state)
+    }
+
+    private fun currentOutputKey(): String? {
+        outputDevice?.let { return it.key }
+        val device = AudioOutputEq.currentOutput(this) ?: return null
+        outputDevice = device
+        return device.key
     }
 
     fun clearSavedQueue() {
@@ -563,6 +591,9 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         destroyed = true
         spectrum.on = false
+        stopOutputEq?.invoke()
+        stopOutputEq = null
+        outputDevice = null
         main.removeCallbacksAndMessages(null)
         followed?.stop()
         followed = null

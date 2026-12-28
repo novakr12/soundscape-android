@@ -58,6 +58,22 @@ class Settings private constructor(context: Context, private val local: Boolean)
         get() = Equalizer.decode(getString(EQUALIZER)) ?: Equalizer.DEFAULT
         set(value) = putString(EQUALIZER, Equalizer.encode(value))
 
+    var autoSwitchEqByOutput: Boolean
+        get() = getBoolean(AUTO_SWITCH_EQ_BY_OUTPUT, true)
+        set(value) = putBoolean(AUTO_SWITCH_EQ_BY_OUTPUT, value)
+
+    fun equalizerForOutput(outputKey: String): EqualizerState? {
+        val key = outputKey.trim()
+        if (key.isEmpty()) return null
+        return Equalizer.decode(getString(EQUALIZER_OUTPUT + key))
+    }
+
+    fun setEqualizerForOutput(outputKey: String, state: EqualizerState) {
+        val key = outputKey.trim()
+        if (key.isEmpty()) return
+        putString(EQUALIZER_OUTPUT + key, Equalizer.encode(state))
+    }
+
     val deviceId: String
         get() {
             if (!local) {
@@ -335,6 +351,8 @@ class Settings private constructor(context: Context, private val local: Boolean)
         private const val SHUFFLE = "shuffle"
         private const val VOLUME = "volume"
         private const val EQUALIZER = "equalizer"
+        private const val EQUALIZER_OUTPUT = "eq_output_"
+        private const val AUTO_SWITCH_EQ_BY_OUTPUT = "auto_switch_eq_by_output"
         internal const val WIFI_ONLY = "downloads_wifi_only"
         internal const val MOBILE_QUALITY = "mobile_quality"
         internal const val DOWNLOAD_QUALITY = "download_quality"
