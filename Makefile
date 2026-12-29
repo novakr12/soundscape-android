@@ -1,4 +1,4 @@
-.PHONY: lint test check build
+.PHONY: lint test check build android-test
 
 lint:
 	./gradlew --no-daemon lintDebug
@@ -11,3 +11,6 @@ check:
 
 build:
 	./gradlew --no-daemon assembleDebug
+
+android-test:
+	./gradlew --no-daemon connectedDebugAndroidTest
