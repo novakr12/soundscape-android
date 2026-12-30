@@ -7,6 +7,9 @@ import android.content.pm.PackageManager
 object LauncherIcon {
     private const val GREEN = "MainActivity"
 
+    private var pendingAccent: String? = null
+    private var hasPending = false
+
     val presets = linkedMapOf(
         GREEN to 0x1DB954,
         "IconTeal" to 0x14B8A6,
@@ -28,7 +31,30 @@ object LauncherIcon {
         }.key
     }
 
+    @Synchronized
+    fun schedule(accent: String?) {
+        pendingAccent = accent
+        hasPending = true
+    }
+
+    @Synchronized
+    fun consumePending(): Pair<Boolean, String?> {
+        val pending = hasPending
+        val accent = pendingAccent
+        hasPending = false
+        pendingAccent = null
+        return pending to accent
+    }
+
+    fun applyPending(context: Context) {
+        val (pending, accent) = consumePending()
+        if (pending) show(context, accent)
+    }
+
+    @Synchronized
     fun show(context: Context, accent: String?) {
+        hasPending = false
+        pendingAccent = null
         val wanted = nearest(accent)
         val packages = context.packageManager
         val prefix = PlayerActivity::class.java.name.substringBeforeLast('.')

@@ -138,6 +138,13 @@ class PlayerActivity : AppCompatActivity() {
                     serviceClient.queueSaveQueueOrSend(requestId, name)
                 override fun onObeyPage(text: String) = serviceClient.queueObeyPageOrSend(text)
                 override fun onThemeChanged() = applyThemeColors()
+                override fun onIconAccentChanged(accent: String?) {
+                    if (visible) {
+                        LauncherIcon.schedule(accent)
+                    } else {
+                        LauncherIcon.show(this@PlayerActivity, accent)
+                    }
+                }
             },
         )
         setContentView(R.layout.activity_main)
@@ -303,6 +310,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onStop() {
         visible = false
+        LauncherIcon.applyPending(this)
         serviceClient.watchSpectrum()
         waiveRendererIfIdle()
         super.onStop()

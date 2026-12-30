@@ -14,4 +14,17 @@ class LauncherIconTest {
         assertEquals("IconRed", LauncherIcon.nearest("#cc0000"))
         assertEquals("IconYellow", LauncherIcon.nearest("#ffd700"))
     }
+
+    @Test
+    fun defersIconSwapsUntilThePendingAccentIsConsumed() {
+        val nothing: Pair<Boolean, String?> = false to null
+        LauncherIcon.consumePending()
+        assertEquals(nothing, LauncherIcon.consumePending())
+        LauncherIcon.schedule("#8B5CF6")
+        LauncherIcon.schedule("#3B82F6")
+        assertEquals(true to "#3B82F6", LauncherIcon.consumePending())
+        assertEquals(nothing, LauncherIcon.consumePending())
+        LauncherIcon.schedule(null)
+        assertEquals(true to null, LauncherIcon.consumePending())
+    }
 }

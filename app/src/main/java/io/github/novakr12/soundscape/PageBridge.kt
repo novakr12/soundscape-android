@@ -23,6 +23,7 @@ internal class PageBridge(
         fun onSaveQueue(requestId: String, name: String)
         fun onObeyPage(text: String)
         fun onThemeChanged()
+        fun onIconAccentChanged(accent: String?)
     }
 
     var pageNative = false
@@ -100,8 +101,7 @@ internal class PageBridge(
         when (item.optString("do")) {
             "hello" -> host.onRequestTellPage()
             "autoplay" -> Settings(activity).autoplay = item.optBoolean("on")
-            "icon" -> LauncherIcon.show(
-                activity,
+            "icon" -> host.onIconAccentChanged(
                 item.optString("accent").takeIf { item.has("accent") && !item.isNull("accent") },
             )
             "accent" -> {
