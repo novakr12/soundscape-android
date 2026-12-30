@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
@@ -136,7 +137,7 @@ class PlayerActivity : AppCompatActivity() {
                 override fun onSaveQueue(requestId: String, name: String) =
                     serviceClient.queueSaveQueueOrSend(requestId, name)
                 override fun onObeyPage(text: String) = serviceClient.queueObeyPageOrSend(text)
-                override fun onThemeChanged() = matchBarsToTheme()
+                override fun onThemeChanged() = applyThemeColors()
             },
         )
         setContentView(R.layout.activity_main)
@@ -154,7 +155,7 @@ class PlayerActivity : AppCompatActivity() {
             view.updatePadding(top = bars.top, bottom = bars.bottom, left = bars.left, right = bars.right)
             WindowInsetsCompat.CONSUMED
         }
-        matchBarsToTheme()
+        applyThemeColors()
         setUpWeb()
         findViewById<Button>(R.id.retry).setOnClickListener {
             if (!webDestroyed && ::web.isInitialized) retry()
@@ -197,6 +198,24 @@ class PlayerActivity : AppCompatActivity() {
     private fun retry() {
         trouble.visibility = View.GONE
         web.reload()
+    }
+
+    private fun applyThemeColors() {
+        matchBarsToTheme()
+        val page = AppAccent.currentPageColor(this)
+        val text = AppAccent.currentTextColor(this)
+        val muted = AppAccent.currentMutedColor(this)
+        val accent = AppAccent.currentColor(this)
+        findViewById<View>(R.id.main_root).setBackgroundColor(page)
+        trouble.setBackgroundColor(page)
+        if (!webDestroyed && ::web.isInitialized) web.setBackgroundColor(page)
+        findViewById<TextView>(R.id.trouble_heading).setTextColor(text)
+        findViewById<TextView>(R.id.trouble_detail).setTextColor(muted)
+        val tint = ColorStateList.valueOf(accent)
+        for (id in intArrayOf(R.id.retry, R.id.play_downloads, R.id.play_local)) {
+            findViewById<Button>(id).backgroundTintList = tint
+        }
+        findViewById<Button>(R.id.change_server).setTextColor(accent)
     }
 
     private fun showTrouble(problem: CharSequence) {
@@ -532,7 +551,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        matchBarsToTheme()
+        applyThemeColors()
     }
 
     private fun tearDownWeb() {
