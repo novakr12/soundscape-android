@@ -53,6 +53,7 @@ object OfflinePlays {
         return list.toString()
     }
 
+    // Drop the sent prefix, handling partial overlap if new plays arrived or the queue trimmed mid-flight.
     fun withoutSent(current: List<OfflinePlay>, sent: List<OfflinePlay>): List<OfflinePlay> {
         if (sent.isEmpty() || current.isEmpty()) return current
         if (sent.size <= current.size && current.subList(0, sent.size) == sent) {
@@ -104,6 +105,7 @@ object OfflinePlays {
 
     fun send(context: Context) {
         val app = context.applicationContext
+        // Always run uploads in the playback process so only one process touches the queue file.
         if (!SoundscapeApp.isPlaybackProcess(app)) {
             AppBridgeProvider.call(app, AppBridgeProvider.METHOD_OFFLINE_PLAYS_SEND)
             return

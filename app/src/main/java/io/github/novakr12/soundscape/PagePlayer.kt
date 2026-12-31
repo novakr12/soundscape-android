@@ -14,6 +14,8 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlin.math.abs
 
+// Bridges WebView or remote playback state into a Media3 player so lock screen controls,
+// notifications, and Android Auto stay in sync without owning the audio stream directly.
 @OptIn(UnstableApi::class)
 class PagePlayer(
     looper: Looper,
@@ -42,6 +44,7 @@ class PagePlayer(
         invalidateState()
     }
 
+    // Skip MediaSession invalidation when only the playback clock moved within tolerance.
     private fun sameSessionState(prev: PageState, next: PageState, now: Long): Boolean {
         if (prev.playing != next.playing ||
             prev.position != next.position ||

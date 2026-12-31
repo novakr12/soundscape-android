@@ -23,6 +23,8 @@ class Spectrum {
 
     private class Reading(val atUs: Long, val bins: ByteArray)
 
+    // Buffer FFT readings ahead by timestamp and release them at the real playback position
+    // so the visualizer matches AudioSink latency. Scratch arrays stay preallocated for the audio thread.
     private val ahead = ArrayDeque<Reading>()
     private val window = FloatArray(SIZE) {
         (0.42 - 0.5 * cos(2 * PI * it / SIZE) + 0.08 * cos(4 * PI * it / SIZE)).toFloat()

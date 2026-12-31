@@ -62,6 +62,7 @@ class PlaybackService : MediaLibraryService() {
                 spectrum.on = false
                 return
             }
+            // Compare by reference so unchanged FFT frames aren't re-sent over MediaSession IPC.
             val bins = spectrum.latest.takeIf { native?.player?.isPlaying == true }
             if (bins != null && bins !== spectrumSent) {
                 spectrumSent = bins
@@ -110,6 +111,7 @@ class PlaybackService : MediaLibraryService() {
             Intent(this, PlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        // Only attach the auth token to our own server origin so external artwork URLs never see it.
         val bitmapLoader = CacheBitmapLoader(
             DataSourceBitmapLoader.Builder(this)
                 .setDataSourceFactory(DefaultDataSource.Factory(this, withTokenForOwnOrigin()))

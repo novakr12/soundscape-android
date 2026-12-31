@@ -60,6 +60,7 @@ object Equalizer {
         if (!value.isFinite()) return 0.0
         val clamped = value.coerceIn(MIN_DB, MAX_DB)
         val snapped = round(clamped / STEP_DB) * STEP_DB
+        // Normalize -0.0 to 0.0 so serialized JSON and UI labels stay clean.
         return if (snapped == 0.0) 0.0 else snapped
     }
 
@@ -102,6 +103,8 @@ object Equalizer {
     }
 }
 
+// 10-band biquad EQ on the ExoPlayer render path. Uses a volatile snapshot and revision counter
+// so UI slider changes apply on the audio thread without locks or allocations.
 @OptIn(UnstableApi::class)
 class EqualizerAudioProcessor(initial: EqualizerState = Equalizer.DEFAULT) : BaseAudioProcessor() {
     @Volatile

@@ -31,6 +31,8 @@ object LauncherIcon {
         }.key
     }
 
+    // Switching launcher aliases while foregrounded can make launchers kill or restart the app,
+    // so queue live accent changes here and apply them once the activity stops.
     @Synchronized
     fun schedule(accent: String?) {
         pendingAccent = accent
@@ -67,6 +69,7 @@ object LauncherIcon {
             }
         }
         if (shown(wanted) && presets.keys.none { it != wanted && shown(it) }) return
+        // Enable the target alias before disabling the old one so Android never sees zero launcher icons.
         val states = presets.keys.sortedBy { it != wanted }.associateWith { name ->
             if (name == wanted) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         }
