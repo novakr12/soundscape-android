@@ -29,9 +29,10 @@ internal class PageBridge(
     var pageNative = false
         private set
     private var listening: String? = null
+    private var shareListening: String? = null
     private var settingsShown: Pair<String, String>? = null
     private var downloadsShown: Pair<String, String>? = null
-    private var downloadsVersion = -1L
+    private var downloadsVersion: DownloadVersion? = null
     private var downloadsPage: String? = null
     private var deviceScript: ScriptHandler? = null
     private val downloadChanges = Pools.serial("soundscape-page-downloads")
@@ -39,7 +40,7 @@ internal class PageBridge(
     fun resetShown() {
         settingsShown = null
         downloadsShown = null
-        downloadsVersion = -1L
+        downloadsVersion = null
         downloadsPage = null
     }
 
@@ -47,9 +48,10 @@ internal class PageBridge(
         if (!host.isWebReady()) return
         followSettingsPage(web, server, currentPageUrl)
         followDownloads(web, server)
-        if (!pageNative) {
+        // Without a listener only a page from before Disconnect can still call itself native.
+        if (!pageNative && listening != null) {
             web.evaluateJavascript(Bridge.NATIVE_PAGE) {
-                if (!activity.isDestroyed && it == "true") pageNative = true
+                if (!activity.isDestroyed && listening != null && it == "true") pageNative = true
             }
         }
     }
@@ -57,7 +59,17 @@ internal class PageBridge(
     fun listenToPage(web: WebView, server: String): Boolean {
         if (!host.isWebReady()) return false
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return false
-        val wanted = if (Settings(activity).token != null) Bridge.originRule(server) else null
+        val origin = Bridge.originRule(server)
+        if (origin != shareListening) {
+            if (shareListening != null) WebViewCompat.removeWebMessageListener(web, SHARE_CHANNEL)
+            if (origin != null) {
+                WebViewCompat.addWebMessageListener(web, SHARE_CHANNEL, setOf(origin)) { _, message, _, isMainFrame, _ ->
+                    if (isMainFrame) WebDownloads.shareFromPage(activity, message.data)
+                }
+            }
+            shareListening = origin
+        }
+        val wanted = if (Settings(activity).token != null) origin else null
         if (wanted == listening) return false
         if (listening != null) WebViewCompat.removeWebMessageListener(web, NATIVE_CHANNEL)
         if (wanted != null) {
@@ -88,19 +100,28 @@ internal class PageBridge(
     fun detach(web: WebView) {
         deviceScript?.remove()
         deviceScript = null
-        if (listening != null && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            runCatching { WebViewCompat.removeWebMessageListener(web, NATIVE_CHANNEL) }
-            listening = null
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            if (listening != null) {
+                runCatching { WebViewCompat.removeWebMessageListener(web, NATIVE_CHANNEL) }
+                listening = null
+            }
+            if (shareListening != null) {
+                runCatching { WebViewCompat.removeWebMessageListener(web, SHARE_CHANNEL) }
+                shareListening = null
+            }
         }
     }
 
     private fun fromPage(text: String?) {
         if (activity.isDestroyed || text == null) return
         val item = runCatching { JSONObject(text) }.getOrNull() ?: return
-        pageNative = true
-        when (item.optString("do")) {
+        val kind = item.optString("do")
+        // The app's own script sends these, also from a page that cannot use the native player.
+        if (kind != "levelling" && kind != "equalizer") pageNative = true
+        when (kind) {
             "hello" -> host.onRequestTellPage()
             "autoplay" -> Settings(activity).autoplay = item.optBoolean("on")
+            "levelling" -> Settings(activity).levelling = item.optBoolean("on", true)
             "icon" -> host.onIconAccentChanged(
                 item.optString("accent").takeIf { item.has("accent") && !item.isNull("accent") },
             )
@@ -159,7 +180,7 @@ internal class PageBridge(
                     "remove" -> changeDownloads { Downloads.remove(app, request.trackIds) }
                 }
             }
-            val states = if (ask.requests.isEmpty() && downloadsPage == ask.page && downloadsVersion >= 0L) {
+            val states = if (ask.requests.isEmpty() && downloadsPage == ask.page && downloadsVersion != null) {
                 val updated = Downloads.statesIfChanged(activity, downloadsVersion) ?: return@evaluateJavascript
                 downloadsVersion = updated.second
                 updated.first
@@ -181,7 +202,7 @@ internal class PageBridge(
             change()
             activity.runOnUiThread {
                 downloadsShown = null
-                downloadsVersion = -1L
+                downloadsVersion = null
             }
         }
     }
@@ -212,5 +233,6 @@ internal class PageBridge(
 
     companion object {
         private const val NATIVE_CHANNEL = "soundscapeNative"
+        private const val SHARE_CHANNEL = "soundscapeShare"
     }
 }

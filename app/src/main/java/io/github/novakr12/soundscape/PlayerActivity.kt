@@ -54,9 +54,23 @@ class PlayerActivity : AppCompatActivity() {
     private var pagePlaying = false
     private var currentPageUrl: String? = null
     private var immersiveFullscreen = false
+    private var awaitingConnect = false
+    private var clearHistoryAfterLoad = false
+    private var pendingDownload: PendingDownload? = null
+
+    private data class PendingDownload(
+        val address: String,
+        val agent: String?,
+        val disposition: String?,
+        val kind: String?,
+    )
+
     private val settingsActions = AppSettingsActions(
         activity = this,
-        connect = { web.loadUrl(Bridge.connectAddress(server, "Android (${Build.MODEL})")) },
+        connect = {
+            awaitingConnect = true
+            web.loadUrl(Bridge.connectAddress(server, "Android (${Build.MODEL})"))
+        },
         disconnect = ::disconnect,
         startNotifications = ::startNotifications,
         onWorker = ::onWorker,
@@ -93,6 +107,14 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    private val askForStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        val pending = pendingDownload ?: return@registerForActivityResult
+        pendingDownload = null
+        if (!isDestroyed) {
+            WebDownloads.enqueue(this, pending.address, pending.agent, pending.disposition, pending.kind)
+        }
+    }
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { chosen ->
         picking?.onReceiveValue(chosen.toTypedArray())
@@ -197,8 +219,13 @@ class PlayerActivity : AppCompatActivity() {
             OfflinePlays.send(app)
             NoticeWorker.checkForUpdate(app, Settings(app))
         }
-        if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
-            web.loadUrl(firstPage(intent))
+        val savedServer = savedInstanceState?.getString(STATE_SERVER)
+        val serverChanged = savedServer != null && savedServer != server
+        if (serverChanged) stopOldServer()
+        if (savedInstanceState == null || savedServer != server || web.restoreState(savedInstanceState) == null) {
+            web.loadUrl(firstPage(intent.takeUnless { serverChanged }))
+        } else {
+            awaitingConnect = savedInstanceState.getBoolean(STATE_AWAITING_CONNECT, false)
         }
     }
 
@@ -233,15 +260,21 @@ class PlayerActivity : AppCompatActivity() {
     private fun firstPage(intent: Intent?): String {
         val settings = Settings(this)
         if (intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+            awaitingConnect = false
             val query = intent.getStringExtra(SearchManager.QUERY)?.trim().orEmpty()
             return if (query.isEmpty()) "$server/music" else "$server/music?q=${Uri.encode(query)}"
         }
         val page = intent?.takeIf { it.action == ACTION_OPEN }?.getStringExtra(EXTRA_PAGE)
-        if (page != null && page.startsWith("/") && !page.startsWith("//")) return "$server$page"
+        if (Bridge.isAllowedOpenPage(page)) {
+            awaitingConnect = false
+            return "$server$page"
+        }
         if (settings.token == null && !settings.askedToConnect) {
             settings.askedToConnect = true
+            awaitingConnect = true
             return Bridge.connectAddress(server, "Android (${Build.MODEL})")
         }
+        awaitingConnect = false
         return server
     }
 
@@ -286,16 +319,15 @@ class PlayerActivity : AppCompatActivity() {
         val now = Settings(this).server
         if (now != null && now != server) {
             server = now
+            awaitingConnect = false
             trouble.visibility = View.GONE
             serviceClient.resetState()
             pageBridge.resetShown()
             if (immersiveFullscreen) setFullscreen(false)
-            AppBridgeProvider.stopNative(this, saveQueue = false)
-            AppBridgeProvider.clearSavedQueue(this)
-            AppBridgeProvider.clearLibrary(this)
+            stopOldServer()
             pageBridge.nameThisDevice(web, server)
             pageBridge.listenToPage(web, server)
-            web.clearHistory()
+            clearHistoryAfterLoad = true
             web.loadUrl(server)
         } else if (pageBridge.listenToPage(web, server)) {
             web.reload()
@@ -326,10 +358,12 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun resumeWeb() {
-        if (!webPaused || isDestroyed || webDestroyed || !::web.isInitialized) return
+        if (isDestroyed || webDestroyed || !::web.isInitialized) return
+        // WebView timers are process-wide, so always resume them even after recreation.
+        web.resumeTimers()
+        if (!webPaused) return
         webPaused = false
         web.onResume()
-        web.resumeTimers()
     }
 
     private fun waiveRendererIfIdle() {
@@ -378,7 +412,14 @@ class PlayerActivity : AppCompatActivity() {
         main.postDelayed(tick, FOLLOW_SOON_MS)
     }
 
+    private fun stopOldServer() {
+        AppBridgeProvider.stopNative(this, saveQueue = false)
+        AppBridgeProvider.clearSavedQueue(this)
+        AppBridgeProvider.clearLibrary(this)
+    }
+
     private fun disconnect() {
+        awaitingConnect = false
         val settings = Settings(this)
         val token = settings.token ?: return
         val home = server
@@ -391,18 +432,18 @@ class PlayerActivity : AppCompatActivity() {
         settings.askedToConnect = true
         serviceClient.resetState()
         if (immersiveFullscreen) setFullscreen(false)
-        AppBridgeProvider.stopNative(this, saveQueue = false)
-        AppBridgeProvider.clearSavedQueue(this)
-        AppBridgeProvider.clearLibrary(this)
+        stopOldServer()
         AppBridgeProvider.refreshDiscord(this)
         if (!webDestroyed && ::web.isInitialized) {
             pageBridge.nameThisDevice(web, server)
-            pageBridge.listenToPage(web, server)
+            if (pageBridge.listenToPage(web, server)) {
+                web.reload()
+            }
         }
     }
 
     private fun startNotifications() {
-        NoticeWorker.start(this)
+        NoticeWorker.start(this, initialDelayMinutes = NoticeWorker.INTERVAL_MINUTES)
         NoticeWorker.checkNow(this)
         DownloadSyncWorker.refreshSchedule(this)
         val settings = Settings(this)
@@ -417,7 +458,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun fallbackBack() {
         if (immersiveFullscreen) {
             setFullscreen(false)
-        } else if (!webDestroyed && ::web.isInitialized && web.canGoBack()) {
+        } else if (!clearHistoryAfterLoad && !webDestroyed && ::web.isInitialized && web.canGoBack()) {
             trouble.visibility = View.GONE
             web.goBack()
         } else {
@@ -468,9 +509,14 @@ class PlayerActivity : AppCompatActivity() {
                 val address = request.url.toString()
                 val currentUrl = currentPageUrl ?: view.url
                 if (request.isForMainFrame && (currentUrl == null || Server.isOwnPage(server, currentUrl))) {
-                    Bridge.readToken(server, address)?.let { (token, user) ->
+                    val tokenPair = Bridge.readToken(server, address)
+                    if (tokenPair != null) {
+                        if (!awaitingConnect) return true
+                        awaitingConnect = false
+                        val (token, user) = tokenPair
                         val settings = Settings(this@PlayerActivity)
                         settings.connectAs(token, user)
+                        DownloadSyncWorker.refreshSchedule(this@PlayerActivity)
                         if (settings.notifications) startNotifications()
                         pageBridge.nameThisDevice(web, server)
                         pageBridge.listenToPage(web, server)
@@ -479,6 +525,7 @@ class PlayerActivity : AppCompatActivity() {
                         return true
                     }
                 }
+                if (address.startsWith("soundscape-desktop:", ignoreCase = true)) return true
                 if (Server.isOwnPage(server, address)) return false
                 openOutside(request.url)
                 return true
@@ -494,6 +541,10 @@ class PlayerActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 if (!webDestroyed && view === web) {
                     currentPageUrl = url
+                    if (clearHistoryAfterLoad && Server.isOwnPage(server, url)) {
+                        clearHistoryAfterLoad = false
+                        view.clearHistory()
+                    }
                     view.evaluateJavascript(Bridge.OFFLINE_PAGE) {
                         if (isWebReady() && it == "true") showTrouble("HTTP 503")
                     }
@@ -544,7 +595,12 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
         web.setDownloadListener { address, agent, disposition, kind, _ ->
-            WebDownloads.enqueue(this, address, agent, disposition, kind)
+            if (WebDownloads.isHttpAddress(address) && WebDownloads.needsLegacyStoragePermission(this)) {
+                pendingDownload = PendingDownload(address, agent, disposition, kind)
+                askForStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            } else {
+                WebDownloads.enqueue(this, address, agent, disposition, kind)
+            }
         }
     }
 
@@ -564,6 +620,10 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun tearDownWeb() {
         if (webDestroyed || !::web.isInitialized) return
+        if (webPaused) {
+            webPaused = false
+            web.resumeTimers()
+        }
         webDestroyed = true
         if (::pageBridge.isInitialized) {
             pageBridge.detach(web)
@@ -581,6 +641,8 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_AWAITING_CONNECT, awaitingConnect)
+        if (::server.isInitialized) outState.putString(STATE_SERVER, server)
         if (!webDestroyed && ::web.isInitialized) web.saveState(outState)
     }
 
@@ -601,6 +663,8 @@ class PlayerActivity : AppCompatActivity() {
     companion object {
         const val ACTION_OPEN = "io.github.novakr12.soundscape.OPEN"
         const val EXTRA_PAGE = "page"
+        private const val STATE_SERVER = "server"
+        private const val STATE_AWAITING_CONNECT = "awaiting_connect"
         private const val PAGE_TICK_MS = 1000L
         private const val FOLLOW_SOON_MS = 500L
     }

@@ -14,6 +14,11 @@
     <string name="retry">Try again</string>
     <string name="change_server">Change server</string>
     <string name="downloading">Downloading %1$s</string>
+    <string name="download_failed">Couldn\'t download %1$s.</string>
+    <string name="download_unsupported">This download isn\'t supported here.</string>
+    <string name="share_file">Share</string>
+    <string name="share_failed">Couldn\'t share that file.</string>
+    <string name="local_cannot_move">Local files can only play on this phone.</string>
     <string name="no_app_for_link">No app on this phone can open that link.</string>
     <string name="shortcut_change_server">Change server</string>
     <string name="shortcut_settings">Settings</string>

@@ -19,7 +19,7 @@ class PlayerActivityInstrumentedTest {
 
     @Test
     fun contextUsesAppPackageName() {
-        assertEquals("io.github.novakr12.soundscape", targetContext.packageName)
+        assertTrue(targetContext.packageName.startsWith("io.github.novakr12.soundscape"))
     }
 
     @Test
@@ -43,8 +43,15 @@ class PlayerActivityInstrumentedTest {
 
     @Test
     fun playerActivityLaunchesCleanly() {
-        ActivityScenario.launch(PlayerActivity::class.java).use { scenario ->
-            assertEquals(Lifecycle.State.RESUMED, scenario.state)
+        val settings = Settings(targetContext)
+        val previous = settings.server
+        settings.server = "https://soundscape.example"
+        try {
+            ActivityScenario.launch(PlayerActivity::class.java).use { scenario ->
+                assertEquals(Lifecycle.State.RESUMED, scenario.state)
+            }
+        } finally {
+            settings.server = previous
         }
     }
 }

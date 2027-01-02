@@ -116,52 +116,34 @@ class AppBridgeProvider : ContentProvider() {
                 Bundle()
             }
             METHOD_DOWNLOADS_STATES -> {
-                val sinceVersion = extras?.getLong(KEY_SINCE_VERSION, -1L) ?: -1L
                 val current = onDownloadsReady(app) { Downloads.currentVersion(app) } ?: return null
-                if (sinceVersion >= 0L && sinceVersion == current) {
-                    return Bundle().apply {
-                        putBoolean(KEY_UNCHANGED, true)
-                        putLong(KEY_VERSION, current)
-                    }
-                }
+                if (isUnchanged(extras, current)) return unchangedBundle(current)
                 val (states, latest) = onDownloadsReady(app) { Downloads.statesWithVersion(app) } ?: return null
                 val json = PlaybackCodecs.encodeStringMap(states)
                 Bundle().apply {
                     putBoolean(KEY_UNCHANGED, false)
-                    putLong(KEY_VERSION, latest)
+                    putVersion(this, latest ?: current)
                     putPossiblyStagedJson(app, this, json)
                 }
             }
             METHOD_DOWNLOADS_SUMMARY -> {
-                val sinceVersion = extras?.getLong(KEY_SINCE_VERSION, -1L) ?: -1L
                 val current = onDownloadsReady(app) { Downloads.currentVersion(app) } ?: return null
-                if (sinceVersion >= 0L && sinceVersion == current) {
-                    return Bundle().apply {
-                        putBoolean(KEY_UNCHANGED, true)
-                        putLong(KEY_VERSION, current)
-                    }
-                }
+                if (isUnchanged(extras, current)) return unchangedBundle(current)
                 val (summary, latest) = onDownloadsReady(app) { Downloads.summaryWithVersion(app) } ?: return null
                 Bundle().apply {
                     putBoolean(KEY_UNCHANGED, false)
-                    putLong(KEY_VERSION, latest)
+                    putVersion(this, latest ?: current)
                     putString(KEY_SUMMARY, summary)
                 }
             }
             METHOD_DOWNLOADS_STORED -> {
-                val sinceVersion = extras?.getLong(KEY_SINCE_VERSION, -1L) ?: -1L
                 val current = onDownloadsReady(app) { Downloads.currentVersion(app) } ?: return null
-                if (sinceVersion >= 0L && sinceVersion == current) {
-                    return Bundle().apply {
-                        putBoolean(KEY_UNCHANGED, true)
-                        putLong(KEY_VERSION, current)
-                    }
-                }
+                if (isUnchanged(extras, current)) return unchangedBundle(current)
                 val (items, latest) = onDownloadsReady(app) { Downloads.storedWithVersion(app) } ?: return null
                 val json = PlaybackCodecs.encodeStoredList(items)
                 Bundle().apply {
                     putBoolean(KEY_UNCHANGED, false)
-                    putLong(KEY_VERSION, latest)
+                    putVersion(this, latest ?: current)
                     putPossiblyStagedJson(app, this, json)
                 }
             }
@@ -187,6 +169,10 @@ class AppBridgeProvider : ContentProvider() {
                 main.post { Playback.service?.stopNative(saveQueue = saveQueue) }
                 Bundle()
             }
+            METHOD_PLAYBACK_RENEW_NATIVE -> {
+                main.post { Playback.service?.renewNative() }
+                Bundle()
+            }
             METHOD_PLAYBACK_CLEAR_LIBRARY -> {
                 main.post { Playback.service?.clearLibrary() }
                 Bundle()
@@ -205,7 +191,17 @@ class AppBridgeProvider : ContentProvider() {
                 Bundle()
             }
             METHOD_PLAYBACK_APPLY_EQUALIZER -> {
-                main.post { Playback.service?.applyEqualizer() }
+                main.post {
+                    val service = Playback.service
+                    if (service != null) {
+                        service.applyEqualizer()
+                    } else {
+                        val settings = Settings.local(app)
+                        if (settings.autoSwitchEqByOutput) {
+                            AudioOutputEq.currentOutput(app)?.let { settings.setEqualizerForOutput(it.key, settings.equalizer) }
+                        }
+                    }
+                }
                 Bundle()
             }
             METHOD_PLAYBACK_CLEAR_SAVED_QUEUE -> {
@@ -216,6 +212,23 @@ class AppBridgeProvider : ContentProvider() {
 
             else -> null
         }
+    }
+
+    private fun isUnchanged(extras: Bundle?, current: DownloadVersion): Boolean {
+        val sinceVersion = extras?.getLong(KEY_SINCE_VERSION, -1L) ?: -1L
+        if (sinceVersion < 0L || sinceVersion != current.version) return false
+        val sinceInstance = extras?.getString(KEY_SINCE_INSTANCE) ?: return false
+        return sinceInstance == current.token
+    }
+
+    private fun unchangedBundle(current: DownloadVersion): Bundle = Bundle().apply {
+        putBoolean(KEY_UNCHANGED, true)
+        putVersion(this, current)
+    }
+
+    private fun putVersion(bundle: Bundle, version: DownloadVersion) {
+        bundle.putLong(KEY_VERSION, version.version)
+        bundle.putString(KEY_INSTANCE, version.token)
     }
 
     private fun putPossiblyStagedJson(app: Context, bundle: Bundle, json: String) {
@@ -296,6 +309,7 @@ class AppBridgeProvider : ContentProvider() {
 
         const val METHOD_PLAYBACK_STATUS = "playback.status"
         const val METHOD_PLAYBACK_STOP_NATIVE = "playback.stop_native"
+        const val METHOD_PLAYBACK_RENEW_NATIVE = "playback.renew_native"
         const val METHOD_PLAYBACK_CLEAR_LIBRARY = "playback.clear_library"
         const val METHOD_PLAYBACK_REFRESH_DISCORD = "playback.refresh_discord"
         const val METHOD_PLAYBACK_CLEAR_PAGE_IF_IDLE = "playback.clear_page_if_idle"
@@ -312,7 +326,9 @@ class AppBridgeProvider : ContentProvider() {
         const val KEY_WIFI_ONLY = "wifi_only"
         const val KEY_BACKGROUND = "background"
         const val KEY_SINCE_VERSION = "since_version"
+        const val KEY_SINCE_INSTANCE = "since_instance"
         const val KEY_VERSION = "version"
+        const val KEY_INSTANCE = "instance"
         const val KEY_UNCHANGED = "unchanged"
         const val KEY_JSON = "json"
         const val KEY_JSON_FILE = "json_file"

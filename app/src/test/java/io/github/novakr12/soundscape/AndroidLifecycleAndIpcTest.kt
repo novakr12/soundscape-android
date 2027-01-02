@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -16,6 +17,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowApplication
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -212,6 +214,26 @@ class AndroidLifecycleAndIpcTest {
     }
 
     @Test
+    fun aSongUnderTwoLocalFoldersIsListedOnceAndOutlivesOneOfThem() {
+        val root = "content://com.android.externalstorage.documents/tree"
+        val folders = listOf("$root/primary%3AMusic%2FRock", "$root/primary%3AMusic")
+        folders.forEach { LocalLibraryStore.addFolder(context, Uri.parse(it)) }
+        val entries = folders.map { folder ->
+            LocalEntry(
+                track = LocalLibrary.buildTrack("$folder/document/primary%3AMusic%2FRock%2Fa.mp3", "a.mp3", "A", "Band", null, 1_000L),
+                folderUri = folder,
+                folderName = "Music",
+                fileName = "a.mp3",
+            )
+        }
+        File(context.filesDir, "local_library.json").writeText(LocalLibrary.encodeEntries(entries))
+        assertEquals(listOf(entries[0]), LocalLibraryStore.loadCached(context))
+        assertEquals(1, LocalLibraryStore.tracksForPlayback(context).size)
+        LocalLibraryStore.removeFolder(context, folders[0])
+        assertEquals(listOf(entries[1]), LocalLibraryStore.loadCached(context))
+    }
+
+    @Test
     fun queueOpsStageTextRoundTripsAndDeletesOversizedDownloadsJson() {
         val largeMap = (0 until 4000).associate { "track-$it" to "done" }
         val encoded = PlaybackCodecs.encodeStringMap(largeMap)
@@ -228,5 +250,86 @@ class AndroidLifecycleAndIpcTest {
         assertEquals(encoded, consumed)
         assertFalse(stagedFile.exists())
         assertEquals(4000, PlaybackCodecs.decodeStringMap(consumed).size)
+    }
+
+    @Test
+    fun buildObeyPageBundleKeepsSmallCommandsInlineAndStagesLargePayloadsInCache() {
+        val smallJson = """{"do":"play"}"""
+        val smallBundle = PlaybackBridge.buildObeyPageBundle(context.cacheDir, smallJson)
+        assertEquals(smallJson, smallBundle.getString(PlaybackBridge.KEY_COMMAND_JSON))
+        assertNull(smallBundle.getString(PlaybackBridge.KEY_COMMAND_FILE))
+
+        val longTitle = "Berliner Philharmoniker, Herbert von Karajan - Symphony No. 9 in D Minor, Op. 125"
+        val bigTracks = (0 until 500).joinToString(",") { i ->
+            """{"trackId":"t-$i","songId":"s-$i","title":"$longTitle ($i)","artist":"Berliner Philharmoniker","album":"Complete Symphonies Box Set","cover":"/api/cover/t-$i","duration":240,"level":1.0}"""
+        }
+        val hugeJson = """{"do":"take","position":0,"time":0,"playing":true,"tracks":[$bigTracks]}"""
+        assertTrue(hugeJson.toByteArray(Charsets.UTF_8).size > QueueOps.INLINE_TRACKS_LIMIT_BYTES)
+
+        val hugeBundle = PlaybackBridge.buildObeyPageBundle(context.cacheDir, hugeJson)
+        assertNull(hugeBundle.getString(PlaybackBridge.KEY_COMMAND_JSON))
+        val stagedName = hugeBundle.getString(PlaybackBridge.KEY_COMMAND_FILE)
+        assertNotNull(stagedName)
+        val stagedFile = File(context.cacheDir, stagedName!!)
+        assertTrue(stagedFile.exists())
+
+        val consumed = QueueOps.consumeStagedCommand(context.cacheDir, stagedName)
+        assertEquals(hugeJson, consumed)
+        assertFalse(stagedFile.exists())
+    }
+
+    @Test
+    fun appBridgeProviderDetectsPlaybackProcessRestartAtSameDownloadVersion() {
+        ShadowApplication.setProcessName("${context.packageName}:playback")
+        val controller = Robolectric.buildContentProvider(AppBridgeProvider::class.java)
+            .create("${context.packageName}.bridge")
+        val provider = controller.get()
+        val originalToken = Downloads.instanceToken
+        try {
+            Downloads.instanceToken = "boot-token-1"
+            val first = provider.call(AppBridgeProvider.METHOD_DOWNLOADS_STATES, null, null)!!
+            assertFalse(first.getBoolean(AppBridgeProvider.KEY_UNCHANGED))
+            val version = first.getLong(AppBridgeProvider.KEY_VERSION)
+            assertEquals("boot-token-1", first.getString(AppBridgeProvider.KEY_INSTANCE))
+
+            val sameProcess = provider.call(
+                AppBridgeProvider.METHOD_DOWNLOADS_STATES,
+                null,
+                Bundle().apply {
+                    putLong(AppBridgeProvider.KEY_SINCE_VERSION, version)
+                    putString(AppBridgeProvider.KEY_SINCE_INSTANCE, "boot-token-1")
+                },
+            )!!
+            assertTrue(sameProcess.getBoolean(AppBridgeProvider.KEY_UNCHANGED))
+            assertEquals("boot-token-1", sameProcess.getString(AppBridgeProvider.KEY_INSTANCE))
+
+            // Simulate a :playback process restart that lands on the exact same version number.
+            Downloads.instanceToken = "boot-token-2"
+            val afterRestart = provider.call(
+                AppBridgeProvider.METHOD_DOWNLOADS_STATES,
+                null,
+                Bundle().apply {
+                    putLong(AppBridgeProvider.KEY_SINCE_VERSION, version)
+                    putString(AppBridgeProvider.KEY_SINCE_INSTANCE, "boot-token-1")
+                },
+            )!!
+            assertFalse(afterRestart.getBoolean(AppBridgeProvider.KEY_UNCHANGED))
+            assertEquals("boot-token-2", afterRestart.getString(AppBridgeProvider.KEY_INSTANCE))
+            assertEquals(version, afterRestart.getLong(AppBridgeProvider.KEY_VERSION))
+
+            val summaryAfterRestart = provider.call(
+                AppBridgeProvider.METHOD_DOWNLOADS_SUMMARY,
+                null,
+                Bundle().apply {
+                    putLong(AppBridgeProvider.KEY_SINCE_VERSION, version)
+                    putString(AppBridgeProvider.KEY_SINCE_INSTANCE, "boot-token-1")
+                },
+            )!!
+            assertFalse(summaryAfterRestart.getBoolean(AppBridgeProvider.KEY_UNCHANGED))
+            assertNotEquals("boot-token-1", summaryAfterRestart.getString(AppBridgeProvider.KEY_INSTANCE))
+        } finally {
+            Downloads.instanceToken = originalToken
+            ShadowApplication.setProcessName(null)
+        }
     }
 }
