@@ -1,6 +1,7 @@
 package io.github.novakr12.soundscape
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,5 +52,20 @@ class NoticesTest {
     fun asksOnlyForNewOnes() {
         assertEquals("https://m.example/api/notifications", Notices.address("https://m.example", null))
         assertTrue(Notices.address("https://m.example", 42).endsWith("?after=42"))
+    }
+
+    @Test
+    fun notificationIdsAreDeterministicPerNoticeAndRecap() {
+        val shown = Notices.summary(listOf(notice(7), notice(9)))
+        assertEquals("notice:7", shown[0].key)
+        assertEquals("notice:9", shown[1].key)
+        assertEquals(NoticeWorker.notificationId(shown[0]), NoticeWorker.notificationId(shown[0]))
+        assertNotEquals(NoticeWorker.notificationId(shown[0]), NoticeWorker.notificationId(shown[1]))
+
+        val recapA = Shown("Your week", "10 plays", "/", key = "recap:2026-12-21")
+        val recapB = Shown("Your week", "10 plays", "/", key = "recap:2026-12-21")
+        val recapNext = Shown("Your week", "10 plays", "/", key = "recap:2026-12-28")
+        assertEquals(NoticeWorker.notificationId(recapA), NoticeWorker.notificationId(recapB))
+        assertNotEquals(NoticeWorker.notificationId(recapA), NoticeWorker.notificationId(recapNext))
     }
 }

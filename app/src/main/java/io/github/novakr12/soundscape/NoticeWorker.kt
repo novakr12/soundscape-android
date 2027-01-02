@@ -24,67 +24,75 @@ import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 
 class NoticeWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
-    override fun doWork(): Result {
-        val context = applicationContext
-        val settings = Settings(context)
-        checkForUpdate(context, settings)
-        val server = settings.server ?: return Result.success()
-        val token = settings.token ?: return Result.success()
-        OfflinePlays.send(context)
-        if (!settings.notifications) return Result.success()
-        val (status, body) = fetch(Notices.address(server, settings.lastNotification), token) ?: return Result.success()
-        if (status == 401) {
-            settings.forgetConnection()
-            stop(context)
-            return Result.success()
-        }
-        if (status == 200 && body != null) {
-            Notices.parse(body)?.let { items ->
-                val (show, last) = Notices.fresh(items, settings.lastNotification)
-                settings.lastNotification = last
-                Notices.summary(show).forEach { post(context, it) }
-            }
-        }
-        if (settings.weeklyRecap) checkRecap(context, settings, server, token)
-        if (settings.streakReminder) checkStreak(context, settings, server, token)
-        return Result.success()
-    }
-
-    private fun checkRecap(context: Context, settings: Settings, server: String, token: String) {
-        if (!Extras.shouldCheckRecap(java.time.LocalDate.now(), settings.lastRecap)) return
-        val (status, body) = fetch("$server/api/recap/week", token) ?: return
-        if (status != 200 || body == null) return
-        val (show, recap) = Extras.recap(body) ?: return
-        if (!Extras.recapDue(show, recap, settings.lastRecap) || recap == null) return
-        settings.lastRecap = recap.from
-        post(context, Shown(context.getString(R.string.recap_title), Extras.recapBody(recap), "/"))
-    }
-
-    private fun checkStreak(context: Context, settings: Settings, server: String, token: String) {
-        val now = java.util.Calendar.getInstance()
-        val date = String.format(
-            java.util.Locale.US,
-            "%04d-%02d-%02d",
-            now.get(java.util.Calendar.YEAR),
-            now.get(java.util.Calendar.MONTH) + 1,
-            now.get(java.util.Calendar.DAY_OF_MONTH),
-        )
-        val hour = now.get(java.util.Calendar.HOUR_OF_DAY)
-        if (!Extras.shouldCheckStreak(hour, date, settings.lastReminder)) return
-        val (status, body) = fetch("$server/api/today", token) ?: return
-        if (status != 200 || body == null) return
-        val today = Extras.today(body) ?: return
-        if (!Extras.remind(today, hour, date, true, settings.lastReminder)) return
-        settings.lastReminder = date
-        post(context, Shown(Extras.reminderTitle(today), Extras.REMINDER_BODY, "/"))
-    }
+    override fun doWork(): Result = runCheck(applicationContext)
 
     companion object {
         private const val CHANNEL = "notifications"
-        private const val EVERY = "notifications"
-        private const val NOW = "notifications-now"
+        internal const val EVERY = "notifications"
+        internal const val NOW = "notifications-now"
+        internal const val INTERVAL_MINUTES = 15L
+        private val workLock = Any()
+        private val updateLock = Any()
 
-        fun checkForUpdate(context: Context, settings: Settings) {
+        internal fun runCheck(context: Context): Result = synchronized(workLock) {
+            val app = context.applicationContext
+            val settings = Settings(app)
+            checkForUpdate(app, settings)
+            val server = settings.server ?: return Result.success()
+            val token = settings.token ?: return Result.success()
+            OfflinePlays.send(app)
+            if (!settings.notifications) return Result.success()
+            val (status, body) = fetch(Notices.address(server, settings.lastNotification), token) ?: return Result.success()
+            if (status == 401) {
+                settings.forgetConnection()
+                stop(app)
+                return Result.success()
+            }
+            if (status == 200 && body != null) {
+                Notices.parse(body)?.let { items ->
+                    val (show, last) = Notices.fresh(items, settings.lastNotification)
+                    settings.lastNotification = last
+                    Notices.summary(show).forEach { post(app, it) }
+                }
+            }
+            if (settings.weeklyRecap) checkRecap(app, settings, server, token)
+            if (settings.streakReminder) checkStreak(app, settings, server, token)
+            Result.success()
+        }
+
+        private fun checkRecap(context: Context, settings: Settings, server: String, token: String) {
+            if (!Extras.shouldCheckRecap(java.time.LocalDate.now(), settings.lastRecap)) return
+            val (status, body) = fetch("$server/api/recap/week", token) ?: return
+            if (status != 200 || body == null) return
+            val (show, recap) = Extras.recap(body) ?: return
+            if (!Extras.recapDue(show, recap, settings.lastRecap) || recap == null) return
+            settings.lastRecap = recap.from
+            post(
+                context,
+                Shown(context.getString(R.string.recap_title), Extras.recapBody(recap), "/", key = "recap:${recap.from}"),
+            )
+        }
+
+        private fun checkStreak(context: Context, settings: Settings, server: String, token: String) {
+            val now = java.util.Calendar.getInstance()
+            val date = String.format(
+                java.util.Locale.US,
+                "%04d-%02d-%02d",
+                now.get(java.util.Calendar.YEAR),
+                now.get(java.util.Calendar.MONTH) + 1,
+                now.get(java.util.Calendar.DAY_OF_MONTH),
+            )
+            val hour = now.get(java.util.Calendar.HOUR_OF_DAY)
+            if (!Extras.shouldCheckStreak(hour, date, settings.lastReminder)) return
+            val (status, body) = fetch("$server/api/today", token) ?: return
+            if (status != 200 || body == null) return
+            val today = Extras.today(body) ?: return
+            if (!Extras.remind(today, hour, date, true, settings.lastReminder)) return
+            settings.lastReminder = date
+            post(context, Shown(Extras.reminderTitle(today), Extras.REMINDER_BODY, "/", key = "streak:$date"))
+        }
+
+        fun checkForUpdate(context: Context, settings: Settings) = synchronized(updateLock) {
             if (!settings.updateNotice) return
             val now = System.currentTimeMillis()
             if (now - settings.updateCheckedAt < Extras.UPDATE_EVERY_MS) return
@@ -106,6 +114,7 @@ class NoticeWorker(context: Context, parameters: WorkerParameters) : Worker(cont
                     context.getString(R.string.update_body, BuildConfig.VERSION_NAME),
                     Extras.RELEASES,
                     outside = true,
+                    key = "update:$latest",
                 ),
             )
         }
@@ -142,12 +151,17 @@ class NoticeWorker(context: Context, parameters: WorkerParameters) : Worker(cont
 
         private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
-        fun start(context: Context) {
-            val manager = WorkManager.getInstance(context)
-            manager.enqueueUniquePeriodicWork(
+        fun start(context: Context, initialDelayMinutes: Long = 0L) {
+            val request = PeriodicWorkRequestBuilder<NoticeWorker>(INTERVAL_MINUTES, TimeUnit.MINUTES)
+                .setConstraints(online)
+                .apply {
+                    if (initialDelayMinutes > 0L) setInitialDelay(initialDelayMinutes, TimeUnit.MINUTES)
+                }
+                .build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 EVERY,
                 ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<NoticeWorker>(15, TimeUnit.MINUTES).setConstraints(online).build(),
+                request,
             )
         }
 
@@ -160,8 +174,13 @@ class NoticeWorker(context: Context, parameters: WorkerParameters) : Worker(cont
         }
 
         fun stop(context: Context) {
-            WorkManager.getInstance(context).cancelUniqueWork(EVERY)
+            val manager = WorkManager.getInstance(context)
+            manager.cancelUniqueWork(EVERY)
+            manager.cancelUniqueWork(NOW)
         }
+
+        internal fun notificationId(shown: Shown): Int =
+            (shown.key ?: "${shown.title}\u0000${shown.body}\u0000${shown.url.orEmpty()}").hashCode()
 
         fun allowed(context: Context) = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -182,7 +201,7 @@ class NoticeWorker(context: Context, parameters: WorkerParameters) : Worker(cont
                     NotificationManager.IMPORTANCE_DEFAULT,
                 ),
             )
-            val id = (shown.title + shown.body + System.nanoTime()).hashCode()
+            val id = notificationId(shown)
             val open = if (shown.outside && shown.url != null) {
                 Intent(Intent.ACTION_VIEW, shown.url.toUri())
             } else {

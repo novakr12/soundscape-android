@@ -4,7 +4,13 @@ import org.json.JSONObject
 
 data class Notice(val id: Long, val read: Boolean, val title: String, val body: String, val url: String?)
 
-data class Shown(val title: String, val body: String, val url: String?, val outside: Boolean = false)
+data class Shown(
+    val title: String,
+    val body: String,
+    val url: String?,
+    val outside: Boolean = false,
+    val key: String? = null,
+)
 
 object Notices {
     private const val AT_MOST = 3
@@ -35,10 +41,10 @@ object Notices {
     }
 
     fun summary(items: List<Notice>): List<Shown> {
-        val shown = items.map { Shown(it.title, it.body, it.url) }
+        val shown = items.map { Shown(it.title, it.body, it.url, key = "notice:${it.id}") }
         if (shown.size <= AT_MOST) return shown
         return shown.take(AT_MOST - 1) +
-            Shown("Soundscape", "${shown.size - (AT_MOST - 1)} more notifications", "/notifications")
+            Shown("Soundscape", "${shown.size - (AT_MOST - 1)} more notifications", "/notifications", key = "notice:more")
     }
 
     fun address(server: String, after: Long?) =
