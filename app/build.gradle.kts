@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.novakr12.soundscape"
         minSdk = 26
         targetSdk = 36
-        versionCode = 50
-        versionName = "0.14.13"
+        versionCode = 51
+        versionName = "0.14.14"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
