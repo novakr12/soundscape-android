@@ -49,17 +49,26 @@ class CarTest {
 
     @Test
     fun namesSongsByWhereTheyWereFound() {
-        assertEquals("song|album:road|3", Car.songId("album:road", 3))
-        assertEquals("album:road" to 3, Car.readSongId("song|album:road|3"))
-        assertEquals("search:a|b" to 0, Car.readSongId("song|search:a|b|0"))
-        assertEquals("downloads" to 2, Car.readSongId("song|downloads|2"))
-        assertNull(Car.readSongId("song|album:road|-1"))
-        assertNull(Car.readSongId("song|nowhere|1"))
+        assertEquals("song|album:road|3|a%7Cb%20c", Car.songId("album:road", 3, "a|b c"))
+        assertEquals(CarSong("album:road", 3, "a|b c"), Car.readSongId("song|album:road|3|a%7Cb%20c"))
+        assertEquals(CarSong("search:a|b", 0, "t1"), Car.readSongId("song|search:a|b|0|t1"))
+        assertEquals(CarSong("downloads", 2, "t1"), Car.readSongId("song|downloads|2|t1"))
+        assertNull(Car.readSongId("song|album:road|-1|t1"))
+        assertNull(Car.readSongId("song|album:road|1"))
+        assertNull(Car.readSongId("song|nowhere|1|t1"))
         assertNull(Car.readSongId("album:road"))
         assertTrue(Car.isPlayableFolder("album:road"))
         assertTrue(Car.isPlayableFolder("loved"))
         assertTrue(Car.isPlayableFolder("shuffle"))
         assertFalse(Car.isPlayableFolder("albums:added"))
+    }
+
+    @Test
+    fun findsTheTappedSongAfterTheListChanged() {
+        val (one, two) = Car.page(album)!!.songs
+        assertEquals(2, CarSong("downloads", 2, "t1").findIn(listOf(one, two, one)))
+        assertEquals(0, CarSong("downloads", 1, "t2").findIn(listOf(two)))
+        assertEquals(-1, CarSong("downloads", 0, "t1").findIn(listOf(two)))
     }
 
     @Test

@@ -24,7 +24,7 @@ class DownloadSyncWorker(context: Context, parameters: WorkerParameters) : Worke
         private const val SYNC_HOURS = 6L
         private const val MAX_WAIT_MS = 5 * 60 * 1000L
         private const val POLL_INTERVAL_MS = 2_000L
-        private const val MOST_SONGS = 20_000
+        internal const val MOST_SONGS = 20_000
         private const val MOST_BYTES = 16 * 1024 * 1024
 
         data class SyncOutcome(

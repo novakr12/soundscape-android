@@ -38,6 +38,10 @@ class CarLibrary(
     private val main = Handler(Looper.getMainLooper())
     private val pages = ConcurrentHashMap<String, Pair<Long, CarPage>>()
 
+    // Every load of Shuffle is a new random list, so taps are looked up in the one on screen.
+    @Volatile
+    private var shownShuffle: CarPage? = null
+
     @Volatile
     private var released = false
 
@@ -46,8 +50,13 @@ class CarLibrary(
         data class Failed(val error: SessionError) : Loaded()
     }
 
+    fun trim() {
+        pages.clear()
+    }
+
     fun clear() {
         pages.clear()
+        shownShuffle = null
     }
 
     fun release() {
@@ -130,14 +139,15 @@ class CarLibrary(
         browser: MediaSession.ControllerInfo,
         mediaId: String,
     ): ListenableFuture<LibraryResult<MediaItem>> {
-        val (parent, index) = Car.readSongId(mediaId)
+        val song = Car.readSongId(mediaId)
             ?: return Futures.immediateFuture(LibraryResult.ofError(SessionError(SessionError.ERROR_BAD_VALUE, "")))
-        return Futures.transform(load(parent), { loaded ->
-            val track = (loaded as? Loaded.Page)?.page?.songs?.getOrNull(index)
-            if (track == null) {
+        return Futures.transform(loadForSong(song.parent), { loaded ->
+            val songs = (loaded as? Loaded.Page)?.page?.songs.orEmpty()
+            val index = song.findIn(songs)
+            if (index < 0) {
                 LibraryResult.ofError(SessionError(SessionError.ERROR_BAD_VALUE, ""))
             } else {
-                LibraryResult.ofItem(browsableSong(parent, index, track), null)
+                LibraryResult.ofItem(browsableSong(song.parent, index, songs[index]), null)
             }
         }, pool)
     }
@@ -225,30 +235,30 @@ class CarLibrary(
         return future
     }
 
-    private fun awaitSongs(node: String, fresh: Boolean = false): List<BridgeTrack>? =
-        runCatching { (load(node, fresh).get(RESOLVE_TIMEOUT_SECONDS, TimeUnit.SECONDS) as? Loaded.Page)?.page?.songs }
+    private fun loadForSong(parent: String): ListenableFuture<Loaded> =
+        shownShuffle?.takeIf { parent == Car.SHUFFLE }?.let { Futures.immediateFuture(Loaded.Page(it)) } ?: load(parent)
+
+    private fun awaitSongs(loading: ListenableFuture<Loaded>): List<BridgeTrack>? =
+        runCatching { (loading.get(RESOLVE_TIMEOUT_SECONDS, TimeUnit.SECONDS) as? Loaded.Page)?.page?.songs }
             .getOrNull()
 
     private fun resolve(item: MediaItem): Pair<List<BridgeTrack>, Int>? {
-        Car.trackFrom(item.mediaMetadata.extras?.getString(TRACK))?.let { track ->
-            Car.readSongId(item.mediaId)?.let { (parent, index) ->
-                val songs = awaitSongs(parent)
-                if (songs != null && index in songs.indices) return songs to index
-            }
-            return listOf(track) to 0
+        val song = Car.readSongId(item.mediaId)
+        if (song != null) {
+            val songs = awaitSongs(loadForSong(song.parent)).orEmpty()
+            val index = song.findIn(songs)
+            if (index >= 0) return songs to index
         }
-        Car.readSongId(item.mediaId)?.let { (parent, index) ->
-            val songs = awaitSongs(parent) ?: return null
-            return if (index in songs.indices) songs to index else null
-        }
+        Car.trackFrom(item.mediaMetadata.extras?.getString(TRACK))?.let { return listOf(it) to 0 }
+        if (song != null) return null
         if (Car.isPlayableFolder(item.mediaId)) {
-            val songs = awaitSongs(item.mediaId, fresh = item.mediaId == Car.SHUFFLE)
+            val songs = awaitSongs(load(item.mediaId, fresh = item.mediaId == Car.SHUFFLE))
             return songs?.takeIf { it.isNotEmpty() }?.let { it to 0 }
         }
         val query = item.requestMetadata.searchQuery?.trim()
         if (query != null) {
             val node = if (query.isEmpty()) Car.SHUFFLE else Car.searchNode(query)
-            val songs = awaitSongs(node, fresh = true)
+            val songs = awaitSongs(load(node, fresh = true))
             return songs?.takeIf { it.isNotEmpty() }?.let { it to 0 }
         }
         return null
@@ -270,6 +280,7 @@ class CarLibrary(
             is Loaded.Failed -> return LibraryResult.ofError(loaded.error)
             is Loaded.Page -> loaded.page
         }
+        if (parent == Car.SHUFFLE) shownShuffle = shown
         val size = shown.items.size
         val safePageSize = pageSize.coerceAtLeast(1)
         val from = (page.coerceAtLeast(0).toLong() * safePageSize).coerceAtMost(size.toLong()).toInt()
@@ -400,7 +411,7 @@ class CarLibrary(
     }
 
     private fun browsableSong(parent: String, index: Int, track: BridgeTrack): MediaItem = MediaItem.Builder()
-        .setMediaId(Car.songId(parent, index))
+        .setMediaId(Car.songId(parent, index, track.trackId))
         .setMediaMetadata(metadata(app, track))
         .build()
 

@@ -14,6 +14,7 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
@@ -27,9 +28,12 @@ import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.scheduler.Requirements
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
 data class Stored(val track: BridgeTrack, val state: Int, val bytes: Long, val percent: Float)
+
+internal data class DownloadVersion(val token: String, val version: Long)
 
 @OptIn(UnstableApi::class)
 object Downloads {
@@ -38,6 +42,8 @@ object Downloads {
     private const val STREAMED = "streamed:"
     private const val TRANSCODING = "x-soundscape-transcoding"
     private val lock = Any()
+    @Volatile
+    internal var instanceToken: String = UUID.randomUUID().toString()
     private val version = AtomicLong(1L)
     private var appContext: Context? = null
     private var database: StandaloneDatabaseProvider? = null
@@ -51,11 +57,11 @@ object Downloads {
     private var summaryCached = false
 
     private val remoteLock = Any()
-    private var remoteStatesVersion = -1L
+    private var remoteStatesVersion: DownloadVersion? = null
     private var remoteStates = emptyMap<String, String>()
-    private var remoteSummaryVersion = -1L
+    private var remoteSummaryVersion: DownloadVersion? = null
     private var remoteSummary: String? = null
-    private var remoteStoredVersion = -1L
+    private var remoteStoredVersion: DownloadVersion? = null
     private var remoteStored = emptyList<Stored>()
     private var observer: ContentObserver? = null
 
@@ -87,10 +93,11 @@ object Downloads {
         return !hasDownloadStore(context)
     }
 
-    internal fun currentVersion(context: Context): Long {
-        if (!hasDownloadStore(context)) return 0L
+    internal fun currentVersion(context: Context): DownloadVersion {
+        val token = instanceToken
+        if (!hasDownloadStore(context)) return DownloadVersion(token, 0L)
         manager(context)
-        return version.get()
+        return DownloadVersion(token, version.get())
     }
 
     internal fun shouldAttachToken(uri: String, server: String?): Boolean {
@@ -104,7 +111,7 @@ object Downloads {
             .setUserAgent(Net.userAgent)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(60_000)
-        return ResolvingDataSource.Factory(http) { dataSpec ->
+        val own = ResolvingDataSource.Factory(http) { dataSpec ->
             val settings = Settings(app)
             val token = settings.token
             val headers = HashMap(dataSpec.httpRequestHeaders)
@@ -116,9 +123,25 @@ object Downloads {
             }
             dataSpec.buildUpon().setHttpRequestHeaders(headers).build()
         }
+        return DataSource.Factory { HttpsRedirects(own.createDataSource()) }
     }
 
-    fun playing(context: Context, onOpened: (String, String?) -> Unit): DataSource.Factory {
+    // setAllowCrossProtocolRedirects would send the token to the other host, so the new address is opened afresh.
+    internal class HttpsRedirects(private val source: DataSource) : DataSource by source {
+        override fun getResponseHeaders(): Map<String, List<String>> = source.responseHeaders
+
+        override fun open(dataSpec: DataSpec): Long = try {
+            source.open(dataSpec)
+        } catch (error: HttpDataSource.InvalidResponseCodeException) {
+            val target = error.headerFields.entries
+                .firstOrNull { it.key.equals("Location", ignoreCase = true) }?.value?.firstOrNull()
+            if (error.responseCode !in 300..399 || target?.startsWith("https://", ignoreCase = true) != true) throw error
+            source.close()
+            source.open(dataSpec.withUri(target.toUri()))
+        }
+    }
+
+    fun playing(context: Context, onOpened: (String, String?, Boolean) -> Unit): DataSource.Factory {
         val app = context.applicationContext
         val server = withToken(app)
         val downstream = DataSource.Factory {
@@ -138,15 +161,19 @@ object Downloads {
 
     internal class Transcoded(
         private val source: DataSource,
-        private val onOpened: (String, String?) -> Unit,
+        private val onOpened: (String, String?, Boolean) -> Unit,
     ) : DataSource by source {
+        constructor(source: DataSource, onOpened: (String, String?) -> Unit) :
+            this(source, { trackId, transcoding, _ -> onOpened(trackId, transcoding) })
+
         override fun getResponseHeaders(): Map<String, List<String>> = source.responseHeaders
 
         override fun open(dataSpec: DataSpec): Long {
             val length = source.open(dataSpec)
             dataSpec.key?.let { trackId ->
                 val header = source.responseHeaders.entries.firstOrNull { it.key.equals(TRANSCODING, ignoreCase = true) }
-                onOpened(trackId, header?.value?.firstOrNull())
+                val isPreview = Bridge.isPreviewStream(dataSpec.uri.toString(), source.uri?.toString())
+                onOpened(trackId, header?.value?.firstOrNull(), isPreview)
             }
             return length
         }
@@ -284,9 +311,9 @@ object Downloads {
 
     private fun invalidateRemoteCache() {
         synchronized(remoteLock) {
-            remoteStatesVersion = -1L
-            remoteSummaryVersion = -1L
-            remoteStoredVersion = -1L
+            remoteStatesVersion = null
+            remoteSummaryVersion = null
+            remoteStoredVersion = null
         }
     }
 
@@ -377,6 +404,11 @@ object Downloads {
         }
     }
 
+    internal fun shouldAddDownload(existingState: Int?): Boolean =
+        existingState == null ||
+            existingState == Download.STATE_FAILED ||
+            existingState == Download.STATE_REMOVING
+
     fun add(context: Context, server: String, tracks: List<BridgeTrack>, background: Boolean = false) {
         if (tracks.isEmpty()) return
         val app = context.applicationContext
@@ -400,8 +432,9 @@ object Downloads {
         var added = false
         for (track in tracks) {
             val existing = synchronized(lock) { known[track.trackId] }
-            if (existing != null && existing.state != Download.STATE_FAILED) continue
-            val startedAs = existing?.let { Bridge.qualityOf(it.request.uri.toString()) }
+            if (!shouldAddDownload(existing?.state)) continue
+            val startedAs = existing?.takeIf { it.state == Download.STATE_FAILED }
+                ?.let { Bridge.qualityOf(it.request.uri.toString()) }
             val address = Bridge.withQuality(Bridge.streamAddress(server, track), startedAs ?: quality)
             val request = DownloadRequest.Builder(track.trackId, address.toUri())
                 .setCustomCacheKey(track.trackId)
@@ -476,16 +509,31 @@ object Downloads {
         DownloadService.sendRemoveAllDownloads(app, SongDownloadService::class.java, false)
     }
 
+    private fun sinceBundle(since: DownloadVersion?): Bundle = Bundle().apply {
+        if (since != null) {
+            putLong(AppBridgeProvider.KEY_SINCE_VERSION, since.version)
+            putString(AppBridgeProvider.KEY_SINCE_INSTANCE, since.token)
+        } else {
+            putLong(AppBridgeProvider.KEY_SINCE_VERSION, -1L)
+        }
+    }
+
+    private fun readVersion(result: Bundle): DownloadVersion? {
+        val next = result.getLong(AppBridgeProvider.KEY_VERSION, -1L)
+        val token = result.getString(AppBridgeProvider.KEY_INSTANCE)
+        return if (next >= 0L && !token.isNullOrEmpty()) DownloadVersion(token, next) else null
+    }
+
     fun stored(context: Context): List<Stored> = storedWithVersion(context).first
 
-    internal fun storedWithVersion(context: Context): Pair<List<Stored>, Long> {
+    internal fun storedWithVersion(context: Context): Pair<List<Stored>, DownloadVersion?> {
         val app = context.applicationContext
         if (!SoundscapeApp.isPlaybackProcess(app)) {
-            val since = synchronized(remoteLock) { if (isDownloading(remoteStored)) -1L else remoteStoredVersion }
+            val since = synchronized(remoteLock) { if (isDownloading(remoteStored)) null else remoteStoredVersion }
             val result = AppBridgeProvider.call(
                 app,
                 AppBridgeProvider.METHOD_DOWNLOADS_STORED,
-                extras = Bundle().apply { putLong(AppBridgeProvider.KEY_SINCE_VERSION, since) },
+                extras = sinceBundle(since),
             ) ?: return synchronized(remoteLock) { remoteStored to remoteStoredVersion }
             if (result.getBoolean(AppBridgeProvider.KEY_UNCHANGED, false)) {
                 return synchronized(remoteLock) { remoteStored to remoteStoredVersion }
@@ -494,37 +542,41 @@ object Downloads {
                 ?.let { QueueOps.consumeStagedText(app.filesDir, QueueOps.DOWNLOADS_HANDOFF_PREFIX, it) }
                 ?: result.getString(AppBridgeProvider.KEY_JSON)
             val parsed = PlaybackCodecs.decodeStoredList(json)
-            val nextVersion = result.getLong(AppBridgeProvider.KEY_VERSION, -1L)
+            val nextVersion = readVersion(result)
             synchronized(remoteLock) {
                 remoteStored = parsed
                 remoteStoredVersion = nextVersion
             }
             return parsed to nextVersion
         }
-        if (!hasDownloadStore(app)) return emptyList<Stored>() to 0L
+        val token = instanceToken
+        if (!hasDownloadStore(app)) return emptyList<Stored>() to DownloadVersion(token, 0L)
         manager(app)
-        return synchronized(lock) { storedLocked() to version.get() }
+        return synchronized(lock) { storedLocked() to DownloadVersion(instanceToken, version.get()) }
     }
 
     fun states(context: Context): Map<String, String> = statesWithVersion(context).first
 
-    internal fun statesIfChanged(context: Context, sinceVersion: Long): Pair<Map<String, String>, Long>? {
+    internal fun statesIfChanged(
+        context: Context,
+        since: DownloadVersion?,
+    ): Pair<Map<String, String>, DownloadVersion?>? {
         val app = context.applicationContext
-        if (SoundscapeApp.isPlaybackProcess(app) && sinceVersion >= 0L && currentVersion(app) == sinceVersion) {
+        if (SoundscapeApp.isPlaybackProcess(app) && since != null && currentVersion(app) == since) {
             return null
         }
         val (map, latest) = statesWithVersion(app)
-        return if (sinceVersion >= 0L && latest == sinceVersion) null else map to latest
+        return if (since != null && latest == since) null else map to latest
     }
 
-    internal fun statesWithVersion(context: Context): Pair<Map<String, String>, Long> {
+    internal fun statesWithVersion(context: Context): Pair<Map<String, String>, DownloadVersion?> {
         val app = context.applicationContext
         if (!SoundscapeApp.isPlaybackProcess(app)) {
             val since = synchronized(remoteLock) { remoteStatesVersion }
             val result = AppBridgeProvider.call(
                 app,
                 AppBridgeProvider.METHOD_DOWNLOADS_STATES,
-                extras = Bundle().apply { putLong(AppBridgeProvider.KEY_SINCE_VERSION, since) },
+                extras = sinceBundle(since),
             ) ?: return synchronized(remoteLock) { remoteStates to remoteStatesVersion }
             if (result.getBoolean(AppBridgeProvider.KEY_UNCHANGED, false)) {
                 return synchronized(remoteLock) { remoteStates to remoteStatesVersion }
@@ -533,14 +585,15 @@ object Downloads {
                 ?.let { QueueOps.consumeStagedText(app.filesDir, QueueOps.DOWNLOADS_HANDOFF_PREFIX, it) }
                 ?: result.getString(AppBridgeProvider.KEY_JSON)
             val parsed = PlaybackCodecs.decodeStringMap(json)
-            val nextVersion = result.getLong(AppBridgeProvider.KEY_VERSION, -1L)
+            val nextVersion = readVersion(result)
             synchronized(remoteLock) {
                 remoteStates = parsed
                 remoteStatesVersion = nextVersion
             }
             return parsed to nextVersion
         }
-        if (!hasDownloadStore(app)) return emptyMap<String, String>() to 0L
+        val token = instanceToken
+        if (!hasDownloadStore(app)) return emptyMap<String, String>() to DownloadVersion(token, 0L)
         manager(app)
         return synchronized(lock) {
             val map = cachedStates ?: storedLocked().mapNotNull { item ->
@@ -551,33 +604,34 @@ object Downloads {
                     else -> item.track.trackId to "waiting"
                 }
             }.toMap().also { cachedStates = it }
-            map to version.get()
+            map to DownloadVersion(instanceToken, version.get())
         }
     }
 
     fun summary(context: Context): String? = summaryWithVersion(context).first
 
-    internal fun summaryWithVersion(context: Context): Pair<String?, Long> {
+    internal fun summaryWithVersion(context: Context): Pair<String?, DownloadVersion?> {
         val app = context.applicationContext
         if (!SoundscapeApp.isPlaybackProcess(app)) {
             val since = synchronized(remoteLock) { remoteSummaryVersion }
             val result = AppBridgeProvider.call(
                 app,
                 AppBridgeProvider.METHOD_DOWNLOADS_SUMMARY,
-                extras = Bundle().apply { putLong(AppBridgeProvider.KEY_SINCE_VERSION, since) },
+                extras = sinceBundle(since),
             ) ?: return synchronized(remoteLock) { remoteSummary to remoteSummaryVersion }
             if (result.getBoolean(AppBridgeProvider.KEY_UNCHANGED, false)) {
                 return synchronized(remoteLock) { remoteSummary to remoteSummaryVersion }
             }
             val parsed = result.getString(AppBridgeProvider.KEY_SUMMARY)
-            val nextVersion = result.getLong(AppBridgeProvider.KEY_VERSION, -1L)
+            val nextVersion = readVersion(result)
             synchronized(remoteLock) {
                 remoteSummary = parsed
                 remoteSummaryVersion = nextVersion
             }
             return parsed to nextVersion
         }
-        if (!hasDownloadStore(app)) return null to 0L
+        val token = instanceToken
+        if (!hasDownloadStore(app)) return null to DownloadVersion(token, 0L)
         manager(app)
         return synchronized(lock) {
             val text = if (summaryCached) {
@@ -589,7 +643,7 @@ object Downloads {
                     summaryCached = true
                 }
             }
-            text to version.get()
+            text to DownloadVersion(instanceToken, version.get())
         }
     }
 

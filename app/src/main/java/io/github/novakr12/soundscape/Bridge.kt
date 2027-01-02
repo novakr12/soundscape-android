@@ -115,6 +115,28 @@ object Bridge {
         else -> "$server/api/listen/${encodeQueryPart(track.trackId)}"
     }
 
+    fun isPreviewStream(requestedUri: String, openedUri: String?): Boolean {
+        if (openedUri == null) return false
+        if (!requestedUri.startsWith("http://", ignoreCase = true) &&
+            !requestedUri.startsWith("https://", ignoreCase = true)
+        ) {
+            return false
+        }
+        val openedPath = runCatching { URI(openedUri).rawPath }.getOrNull().orEmpty()
+        if ("/api/full-song/" in openedPath) return false
+        if ("/api/preview/" in openedPath) return true
+        val requestedPath = runCatching { URI(requestedUri).rawPath }.getOrNull().orEmpty()
+        return "/api/listen/" in requestedPath && Server.origin(openedUri) != Server.origin(requestedUri)
+    }
+
+    fun isAllowedOpenPage(page: String?): Boolean {
+        if (page == null || !page.startsWith("/") || page.startsWith("//") || page.startsWith("/\\")) return false
+        val path = page.substringBefore('#').substringBefore('?')
+        val decoded = runCatching { URI("https://example.invalid$path").normalize().path }.getOrNull() ?: return false
+        val lower = decoded.lowercase()
+        return lower != "/desktop" && !lower.startsWith("/desktop/")
+    }
+
     fun withQuality(address: String, bitRate: Int): String =
         if (bitRate == 0 || !address.startsWith("http")) address else "$address?bitrate=$bitRate"
 

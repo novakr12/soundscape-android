@@ -81,4 +81,24 @@ class SleepClockTest {
         assertEquals(1f, clock.fadeGain, 0f)
         assertNull(clock.snapshot(30_000L))
     }
+
+    @Test
+    fun onResumeClearsExpiredDeadlineAndReschedulesRemaining() {
+        val clock = SleepClock()
+        clock.set(SleepMode.Seconds(30.0), 1_000L)
+
+        // Resuming before the deadline returns the exact remaining duration.
+        assertEquals(12_000L, clock.onResume(19_000L))
+        assertEquals(SleepSnapshot.Remaining(12.0), clock.snapshot(19_000L))
+
+        // Resuming after the deadline passed during deep sleep clears the timer.
+        assertNull(clock.onResume(35_000L))
+        assertNull(clock.snapshot(35_000L))
+        assertNull(clock.remainingMs(35_000L))
+
+        // AfterSong mode is unaffected by onResume.
+        clock.set(SleepMode.AfterSong, 40_000L)
+        assertNull(clock.onResume(999_000L))
+        assertTrue(clock.isAfterSong)
+    }
 }

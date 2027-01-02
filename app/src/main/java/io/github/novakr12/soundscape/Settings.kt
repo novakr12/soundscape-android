@@ -43,6 +43,10 @@ class Settings private constructor(context: Context, private val local: Boolean)
         get() = getBoolean(AUTOPLAY, false)
         set(value) = putBoolean(AUTOPLAY, value)
 
+    var levelling: Boolean
+        get() = getBoolean(LEVELLING, true)
+        set(value) = putBoolean(LEVELLING, value)
+
     var shuffle: Boolean
         get() = getBoolean(SHUFFLE, false)
         set(value) = putBoolean(SHUFFLE, value)
@@ -57,6 +61,9 @@ class Settings private constructor(context: Context, private val local: Boolean)
     var equalizer: EqualizerState
         get() = Equalizer.decode(getString(EQUALIZER)) ?: Equalizer.DEFAULT
         set(value) = putString(EQUALIZER, Equalizer.encode(value))
+
+    val hasEqualizer: Boolean
+        get() = getString(EQUALIZER) != null
 
     var autoSwitchEqByOutput: Boolean
         get() = getBoolean(AUTO_SWITCH_EQ_BY_OUTPUT, true)
@@ -178,6 +185,7 @@ class Settings private constructor(context: Context, private val local: Boolean)
         token = newToken
         user = newUser
         lastNotification = null
+        AppBridgeProvider.call(app, AppBridgeProvider.METHOD_PLAYBACK_RENEW_NATIVE)
     }
 
     fun forgetConnection() {
@@ -348,6 +356,7 @@ class Settings private constructor(context: Context, private val local: Boolean)
         private const val ASKED = "asked_to_connect"
         internal const val NOTIFICATIONS = "notifications"
         private const val AUTOPLAY = "autoplay"
+        private const val LEVELLING = "levelling"
         private const val SHUFFLE = "shuffle"
         private const val VOLUME = "volume"
         private const val EQUALIZER = "equalizer"

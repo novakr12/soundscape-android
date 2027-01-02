@@ -186,6 +186,20 @@ class RemoteTest {
     }
 
     @Test
+    fun skipsLocalTracksWhenHandingOffQueue() {
+        val local = song.copy(trackId = LocalLibrary.trackId("content://media/1"))
+        val mixed = listOf(local, song.copy(trackId = "t1"), local, song.copy(trackId = "t2"))
+        assertNull(Remote.send("desktop0001", mixed, 0, 10.0))
+        assertNull(Remote.send("desktop0001", mixed, 2, 10.0))
+        val body = JSONObject(Remote.send("desktop0001", mixed, 3, 12.0)!!).getJSONObject("command")
+        assertEquals(1, body.getInt("position"))
+        val ids = (0 until body.getJSONArray("tracks").length()).map {
+            body.getJSONArray("tracks").getJSONObject(it).getString("trackId")
+        }
+        assertEquals(listOf("t1", "t2"), ids)
+    }
+
+    @Test
     fun readsTheLiveStream() {
         val reader = EventReader()
         val lines = listOf(": connected", "", "event: command", "data: {\"to\":\"phone000001\"}", "", "data: x", "")
@@ -220,6 +234,13 @@ class RemoteTest {
         assertTrue(fullScript.contains("window.soundscapeNativeFullscreen = true;"))
         assertTrue(fullScript.contains("window.soundscapeNativeEq = true;"))
         assertTrue(fullScript.contains("soundscape:player-options"))
+        assertTrue(fullScript.contains("window.soundscapeApplyNativeEq"))
+        assertTrue(fullScript.contains("window.soundscapeSendEq"))
+        assertTrue(fullScript.contains("let lastLevelling = null;"))
+        assertTrue(script.contains("soundscapeShare"))
+        val eqScript = Remote.equalizerScript(EqualizerState(true, DoubleArray(Equalizer.BAND_COUNT) { 3.0 }))
+        assertTrue(eqScript.contains("window.soundscapeApplyNativeEq"))
+        assertTrue(eqScript.contains("\\\"enabled\\\":true"))
         assertTrue(Remote.holdScript(false).contains("soundscape-device-report"))
         assertEquals("https://music.example.com:8443", Server.origin("https://Music.Example.com:8443/soundscape"))
         assertEquals("http://192.168.1.5", Server.origin("http://192.168.1.5"))

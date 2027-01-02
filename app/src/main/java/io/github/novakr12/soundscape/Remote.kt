@@ -100,30 +100,103 @@ object Remote {
     }
 
     fun pageScript(id: String, name: String, nativeReady: Boolean = false): String {
+        val sharePolyfill =
+            "(() => {" +
+                "const maxBytes = ${WebDownloads.MAX_SHARED_BYTES};" +
+                "const canShareFile = (data) => Boolean(" +
+                "window.soundscapeShare && data && Array.isArray(data.files) && data.files.length === 1 && " +
+                "data.files[0] instanceof Blob && data.files[0].size > 0 && data.files[0].size <= maxBytes" +
+                ");" +
+                "const shareFile = (data) => new Promise((resolve, reject) => {" +
+                "if (!canShareFile(data)) { reject(new TypeError(\"Unsupported share\")); return; }" +
+                "const file = data.files[0];" +
+                "const reader = new FileReader();" +
+                "reader.onerror = () => reject(new Error(\"Read failed\"));" +
+                "reader.onload = () => {" +
+                "const result = typeof reader.result === \"string\" ? reader.result : \"\";" +
+                "const comma = result.indexOf(\",\");" +
+                "if (comma < 0) { reject(new Error(\"Invalid data\")); return; }" +
+                "window.soundscapeShare.postMessage(JSON.stringify({" +
+                "name: typeof file.name === \"string\" ? file.name : \"\"," +
+                "type: typeof file.type === \"string\" ? file.type : \"\"," +
+                "title: typeof data.title === \"string\" ? data.title : \"\"," +
+                "data: result.slice(comma + 1)" +
+                "}));" +
+                "resolve();" +
+                "};" +
+                "reader.readAsDataURL(file);" +
+                "});" +
+                "try {" +
+                "if (typeof navigator.canShare !== \"function\") Object.defineProperty(navigator, \"canShare\", { configurable: true, value: canShareFile });" +
+                "if (typeof navigator.share !== \"function\") Object.defineProperty(navigator, \"share\", { configurable: true, value: shareFile });" +
+                "} catch {}" +
+                "})();"
         val base = "window.soundscapeDeviceId = ${JSONObject.quote(id)}; " +
             "window.soundscapeDeviceName = ${JSONObject.quote(name)}; " +
-            "window.soundscapeBridgeRemote = true;"
+            "window.soundscapeBridgeRemote = true;" +
+            sharePolyfill
         if (!nativeReady) return base
         return base +
             "window.soundscapeNativeQueueSave = true;" +
             "window.soundscapeNativeFullscreen = true;" +
             "window.soundscapeNativeEq = true;" +
             "(() => {" +
-            "const sendEq = () => {" +
+            "const KEY = \"soundscape:player-options\";" +
+            "const normEq = (eq) => {" +
+            "const bands = Array.isArray(eq?.bands) ? eq.bands : [];" +
+            "const out = [];" +
+            "for (let i = 0; i < 10; i++) { const v = Number(bands[i]); out.push(Number.isFinite(v) ? v : 0); }" +
+            "return { enabled: eq?.enabled === true, bands: out };" +
+            "};" +
+            "const readOpts = () => { try { const raw = localStorage.getItem(KEY); return raw ? JSON.parse(raw) : null; } catch { return null; } };" +
+            "const eqKey = (eq) => JSON.stringify(normEq(eq));" +
+            "let lastEq = eqKey(readOpts()?.equalizer);" +
+            "let lastLevelling = null;" +
+            "const syncLevelling = (opts) => {" +
+            "const next = typeof opts?.levelling === \"boolean\" ? opts.levelling : true;" +
+            "if (next === lastLevelling) return;" +
+            "lastLevelling = next;" +
+            "window.soundscapeNative?.postMessage?.(JSON.stringify({ do: \"levelling\", on: next }));" +
+            "};" +
+            "window.soundscapeApplyNativeEq = (eq) => {" +
             "try {" +
-            "const raw = localStorage.getItem(\"soundscape:player-options\");" +
-            "if (!raw) return;" +
-            "const eq = JSON.parse(raw)?.equalizer;" +
-            "if (!eq || typeof eq !== \"object\") return;" +
-            "window.soundscapeNative?.postMessage?.(JSON.stringify({" +
-            "do: \"equalizer\", enabled: eq.enabled === true, bands: Array.isArray(eq.bands) ? eq.bands : []" +
-            "}));" +
+            "const clean = normEq(eq);" +
+            "const nextKey = JSON.stringify(clean);" +
+            "const opts = readOpts();" +
+            "const currentKey = eqKey(opts?.equalizer);" +
+            "lastEq = nextKey;" +
+            "if (opts && currentKey === nextKey) return;" +
+            "const merged = (opts && typeof opts === \"object\") ? opts : {};" +
+            "merged.equalizer = clean;" +
+            "localStorage.setItem(KEY, JSON.stringify(merged));" +
+            "window.dispatchEvent(new Event(KEY));" +
             "} catch {}" +
             "};" +
-            "window.addEventListener(\"soundscape:player-options\", sendEq);" +
-            "if (document.readyState === \"loading\") { window.addEventListener(\"DOMContentLoaded\", sendEq, { once: true }); } else { sendEq(); }" +
+            "const onOptionsChanged = () => {" +
+            "const opts = readOpts();" +
+            "if (!opts || typeof opts !== \"object\") return;" +
+            "syncLevelling(opts);" +
+            "if (!opts.equalizer || typeof opts.equalizer !== \"object\") return;" +
+            "const clean = normEq(opts.equalizer);" +
+            "const nextKey = JSON.stringify(clean);" +
+            "if (nextKey === lastEq) return;" +
+            "lastEq = nextKey;" +
+            "window.soundscapeNative?.postMessage?.(JSON.stringify({ do: \"equalizer\", enabled: clean.enabled, bands: clean.bands }));" +
+            "};" +
+            "window.soundscapeSendEq = () => {" +
+            "const clean = normEq(readOpts()?.equalizer);" +
+            "if (clean.enabled) window.soundscapeNative?.postMessage?.(JSON.stringify({ do: \"equalizer\", enabled: true, bands: clean.bands }));" +
+            "};" +
+            "const initOptions = () => { const opts = readOpts(); lastEq = eqKey(opts?.equalizer); syncLevelling(opts); };" +
+            "window.addEventListener(KEY, onOptionsChanged);" +
+            "if (document.readyState === \"loading\") { window.addEventListener(\"DOMContentLoaded\", initOptions, { once: true }); } else { initOptions(); }" +
             "})();"
     }
+
+    const val ASK_EQUALIZER = "(() => { window.soundscapeSendEq?.(); })()"
+
+    fun equalizerScript(state: EqualizerState): String =
+        "(() => { window.soundscapeApplyNativeEq?.(JSON.parse(${JSONObject.quote(Equalizer.encode(state))})); })()"
 
     fun holdScript(held: Boolean) = if (held) {
         "(() => { window.soundscapeDeviceHeld = true; })()"
@@ -183,12 +256,22 @@ object Remote {
 
     fun send(to: String, tracks: List<BridgeTrack>, position: Int, time: Double): String? {
         if (tracks.isEmpty() || position !in tracks.indices || !isDeviceId(to)) return null
-        val from = (position - MOST_TRACKS / 2).coerceAtLeast(0)
-        val part = tracks.subList(from, minOf(tracks.size, from + MOST_TRACKS))
+        if (LocalLibrary.isLocalTrackId(tracks[position].trackId)) return null
+        val shareable = ArrayList<BridgeTrack>(tracks.size)
+        var mappedPosition = -1
+        for (index in tracks.indices) {
+            val track = tracks[index]
+            if (LocalLibrary.isLocalTrackId(track.trackId)) continue
+            if (index == position) mappedPosition = shareable.size
+            shareable.add(track)
+        }
+        if (mappedPosition !in shareable.indices) return null
+        val from = (mappedPosition - MOST_TRACKS / 2).coerceAtLeast(0)
+        val part = shareable.subList(from, minOf(shareable.size, from + MOST_TRACKS))
         val command = JSONObject()
             .put("do", "take")
             .put("tracks", handed(part))
-            .put("position", position - from)
+            .put("position", mappedPosition - from)
             .put("time", time.takeIf { it.isFinite() && it > 0 } ?: 0.0)
             .put("playing", true)
         return JSONObject().put("to", to).put("command", command).toString()

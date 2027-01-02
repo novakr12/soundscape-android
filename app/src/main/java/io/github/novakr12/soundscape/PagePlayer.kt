@@ -26,7 +26,6 @@ class PagePlayer(
 ) : SimpleBasePlayer(looper) {
     private var page: PageState? = null
     private var server = ""
-    private var updatedAtMs = 0L
     private var readAtMs = 0L
 
     fun show(state: PageState?, server: String) {
@@ -40,7 +39,6 @@ class PagePlayer(
         readAtMs = now
         this.server = server
         if (!notify) return
-        updatedAtMs = now
         invalidateState()
     }
 
@@ -56,7 +54,7 @@ class PagePlayer(
             return false
         }
         val expectedTime = if (next.playing) {
-            prev.time + (now - updatedAtMs).coerceAtLeast(0L) / 1000.0
+            prev.time + (now - readAtMs).coerceAtLeast(0L) / 1000.0
         } else {
             prev.time
         }
@@ -159,8 +157,7 @@ class PagePlayer(
             readAtMs = SystemClock.elapsedRealtime()
         } else if (state.remote != null && mediaItemIndex == state.position) {
             page = state.copy(time = positionMs.coerceAtLeast(0) / 1000.0)
-            updatedAtMs = SystemClock.elapsedRealtime()
-            readAtMs = updatedAtMs
+            readAtMs = SystemClock.elapsedRealtime()
         }
         when {
             seekCommand == Player.COMMAND_SEEK_TO_NEXT || seekCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM ->

@@ -21,9 +21,11 @@ object Net {
         readTimeoutMs: Int = 15_000,
         accept: String? = null,
         contentType: String? = null,
+        followRedirects: Boolean = true,
     ): HttpURLConnection {
         val connection = URL(address).openConnection() as HttpURLConnection
         connection.requestMethod = method
+        connection.instanceFollowRedirects = followRedirects
         connection.connectTimeout = connectTimeoutMs
         connection.readTimeout = readTimeoutMs
         connection.setRequestProperty("User-Agent", userAgent)
@@ -80,6 +82,7 @@ object Net {
             connectTimeoutMs = connectTimeoutMs,
             readTimeoutMs = readTimeoutMs,
             contentType = "application/json",
+            followRedirects = false,
         )
         return try {
             connection.doOutput = true

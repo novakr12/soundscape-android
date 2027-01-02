@@ -83,6 +83,7 @@ class DownloadsActivity : AppCompatActivity() {
     private var lastShown: ViewKey? = null
     private var syncStatus: String? = null
     private var syncing = false
+    private var syncAgain = false
     private val lists = Pools.serial("soundscape-downloads-list")
     private val render = Runnable { show() }
     private val progress = Runnable { show() }
@@ -364,7 +365,10 @@ class DownloadsActivity : AppCompatActivity() {
     }
 
     private fun runSyncNow() {
-        if (syncing) return
+        if (syncing) {
+            syncAgain = true
+            return
+        }
         val settings = Settings(this)
         if (settings.server == null || settings.token == null) {
             syncStatus = getString(R.string.downloads_connect_first)
@@ -378,8 +382,17 @@ class DownloadsActivity : AppCompatActivity() {
         Pools.io.execute {
             val outcome = DownloadSyncWorker.sync(app, background = false)
             main.post {
-                if (isFinishing || isDestroyed) return@post
+                val again = syncAgain
+                syncAgain = false
                 syncing = false
+                if (isFinishing || isDestroyed) {
+                    if (again) DownloadSyncWorker.syncNow(app)
+                    return@post
+                }
+                if (again) {
+                    runSyncNow()
+                    return@post
+                }
                 syncStatus = describe(outcome)
                 show()
             }

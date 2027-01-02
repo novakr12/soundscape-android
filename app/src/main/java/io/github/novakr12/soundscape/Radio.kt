@@ -20,12 +20,16 @@ object Radio {
             .put("skipTracks", JSONArray(skipTracks.takeLast(REMEMBERS)))
             .toString()
 
-    fun songs(json: String): List<BridgeTrack> {
+    fun songs(json: String, levelling: Boolean = true): List<BridgeTrack> {
         val list = runCatching { JSONObject(json).optJSONArray("songs") }.getOrNull() ?: return emptyList()
-        return (0 until list.length()).mapNotNull { at -> list.optJSONObject(at)?.let(DownloadData::trackFrom) }
+        return (0 until list.length()).mapNotNull { at ->
+            list.optJSONObject(at)?.let { item ->
+                TrackJson.decode(item, requireTitle = true, maxIdLength = TrackJson.MAX_ID_LENGTH, useGain = levelling)
+            }
+        }
     }
 
-    fun fetch(server: String, token: String, body: String): List<BridgeTrack> {
+    fun fetch(server: String, token: String, body: String, levelling: Boolean = true): List<BridgeTrack> {
         val answer = Net.postJson(
             address = "$server/api/radio",
             body = body,
@@ -34,6 +38,6 @@ object Radio {
             readTimeoutMs = 20_000,
         )
         if (answer.status !in 200..299 || answer.body == null) return emptyList()
-        return songs(answer.body)
+        return songs(answer.body, levelling)
     }
 }

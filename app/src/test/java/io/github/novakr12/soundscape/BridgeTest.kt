@@ -183,6 +183,33 @@ class BridgeTest {
         assertNull(Bridge.followed(null, "this-phone-01"))
     }
 
+    @Test
+    fun tellsPreviewsApartFromFullSongs() {
+        assertFalse(Bridge.isPreviewStream("$server/api/full-song/nd-1", "$server/api/full-song/nd-1"))
+        assertFalse(Bridge.isPreviewStream("$server/api/listen/t1", "$server/api/full-song/nd-1"))
+        assertFalse(Bridge.isPreviewStream("http://music.example/api/listen/t1", "https://music.example/api/full-song/nd-1"))
+        assertTrue(Bridge.isPreviewStream("$server/api/listen/t1", "$server/api/preview/t1"))
+        assertTrue(Bridge.isPreviewStream("$server/api/listen/t1", "https://cdns-preview.dzcdn.net/stream/t1.mp3"))
+        assertFalse(Bridge.isPreviewStream("$server/api/listen/t1", "$server/api/listen/t1"))
+        assertFalse(Bridge.isPreviewStream("content://media/1", "content://media/1"))
+        assertFalse(Bridge.isPreviewStream("$server/api/listen/t1", null))
+    }
+
+    @Test
+    fun refusesConnectPathsInOpenIntentExtra() {
+        assertTrue(Bridge.isAllowedOpenPage("/settings#this-app"))
+        assertTrue(Bridge.isAllowedOpenPage("/notifications"))
+        assertTrue(Bridge.isAllowedOpenPage("/album/123?play=1"))
+        assertFalse(Bridge.isAllowedOpenPage(null))
+        assertFalse(Bridge.isAllowedOpenPage("https://evil.example/"))
+        assertFalse(Bridge.isAllowedOpenPage("//evil.example/settings"))
+        assertFalse(Bridge.isAllowedOpenPage("/desktop/connected#token=x&user=y"))
+        assertFalse(Bridge.isAllowedOpenPage("/desktop"))
+        assertFalse(Bridge.isAllowedOpenPage("/DESKTOP/connect"))
+        assertFalse(Bridge.isAllowedOpenPage("/foo/../desktop/connected#token=x&user=y"))
+        assertFalse(Bridge.isAllowedOpenPage("/%64esktop/connected#token=x&user=y"))
+    }
+
     private fun parseQuotedJson(script: String): org.json.JSONObject {
         val quoted = script.substringAfter("JSON.parse(").substringBefore("))")
         return org.json.JSONObject(org.json.JSONObject("{\"v\":$quoted}").getString("v"))

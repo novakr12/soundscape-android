@@ -148,6 +148,12 @@ object LocalLibrary {
         return folders + folder
     }
 
+    // The same file has a different address under every chosen folder that contains it.
+    fun distinctFiles(entries: List<LocalEntry>): List<LocalEntry> = entries.distinctBy { entry ->
+        val uri = uriFromTrackId(entry.track.trackId)
+        uri.substringBefore("/tree/") to uri.substringAfterLast("/document/")
+    }
+
     fun removeFolder(folders: List<LocalFolder>, folderUri: String): List<LocalFolder> =
         folders.filterNot { it.uri == folderUri }
 

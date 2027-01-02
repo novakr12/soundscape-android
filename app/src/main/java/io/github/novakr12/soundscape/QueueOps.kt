@@ -32,11 +32,13 @@ object QueueOps {
     const val QUEUE_FILE = "player-queue.json"
     const val PLAY_HANDOFF_PREFIX = "play-handoff-"
     const val DOWNLOADS_HANDOFF_PREFIX = "downloads-handoff-"
+    const val COMMAND_HANDOFF_PREFIX = "command-handoff-"
     const val INLINE_TRACKS_LIMIT_BYTES = 64 * 1024
     private const val MOST_ERRORS_IN_A_ROW = 3
     private const val HANDOFF_STALE_MS = 5 * 60 * 1000L
     private val HANDOFF_FILE_REGEX = Regex("^play-handoff-\\d+\\.json$")
     private val DOWNLOADS_HANDOFF_FILE_REGEX = Regex("^downloads-handoff-\\d+\\.json$")
+    private val COMMAND_HANDOFF_FILE_REGEX = Regex("^command-handoff-\\d+\\.json$")
     private val REPEAT_MODES = setOf("off", "all", "one")
     private val fileLock = Any()
 
@@ -174,6 +176,12 @@ object QueueOps {
     fun consumeStagedTracks(dir: File, fileName: String?): String? =
         consumeStagedText(dir, PLAY_HANDOFF_PREFIX, fileName)
 
+    fun stageCommand(dir: File, encodedJson: String): String? =
+        stageText(dir, COMMAND_HANDOFF_PREFIX, encodedJson)
+
+    fun consumeStagedCommand(dir: File, fileName: String?): String? =
+        consumeStagedText(dir, COMMAND_HANDOFF_PREFIX, fileName)
+
     fun stageText(dir: File, prefix: String, encodedJson: String): String? = synchronized(fileLock) {
         if (!dir.exists() && !dir.mkdirs()) return null
         val cutoff = System.currentTimeMillis() - HANDOFF_STALE_MS
@@ -202,6 +210,7 @@ object QueueOps {
         val pattern = when (prefix) {
             PLAY_HANDOFF_PREFIX -> HANDOFF_FILE_REGEX
             DOWNLOADS_HANDOFF_PREFIX -> DOWNLOADS_HANDOFF_FILE_REGEX
+            COMMAND_HANDOFF_PREFIX -> COMMAND_HANDOFF_FILE_REGEX
             else -> Regex("^${Regex.escape(prefix)}\\d+\\.json$")
         }
         if (fileName == null || !pattern.matches(fileName)) return null

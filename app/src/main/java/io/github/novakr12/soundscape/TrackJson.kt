@@ -2,6 +2,9 @@ package io.github.novakr12.soundscape
 
 import org.json.JSONObject
 import java.net.URLEncoder
+import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.round
 
 internal fun JSONObject.optionalText(name: String, trim: Boolean = false): String? {
     if (isNull(name)) return null
@@ -15,6 +18,7 @@ internal fun encodeQueryPart(text: String): String =
 
 object TrackJson {
     const val MAX_ID_LENGTH = 300
+    private const val LOUDEST_GAIN_DB = 24.0
 
     fun encode(track: BridgeTrack): JSONObject = JSONObject()
         .put("trackId", track.trackId)
@@ -26,12 +30,35 @@ object TrackJson {
         .put("duration", track.duration ?: JSONObject.NULL)
         .put("level", track.level)
 
+    internal fun gainLevel(gain: JSONObject?): Double {
+        gain ?: return 1.0
+        val db = decibels(gain, "track") ?: decibels(gain, "album") ?: return 1.0
+        val top = peak(gain, "trackPeak") ?: peak(gain, "albumPeak")
+        val linear = 10.0.pow(db / 20.0)
+        val peakLimit = if (top != null) 1.0 / top else 1.0
+        val level = minOf(linear, peakLimit, 1.0).coerceIn(0.0, 1.0)
+        return round(level * 1000.0) / 1000.0
+    }
+
+    private fun decibels(gain: JSONObject, key: String): Double? {
+        if (!gain.has(key) || gain.isNull(key)) return null
+        val value = (gain.opt(key) as? Number)?.toDouble() ?: return null
+        return value.takeIf { it.isFinite() && abs(it) <= LOUDEST_GAIN_DB }
+    }
+
+    private fun peak(gain: JSONObject, key: String): Double? {
+        if (!gain.has(key) || gain.isNull(key)) return null
+        val value = (gain.opt(key) as? Number)?.toDouble() ?: return null
+        return value.takeIf { it.isFinite() && value > 0.0 && value <= 10.0 }
+    }
+
     fun decode(
         item: JSONObject?,
         requireTitle: Boolean = false,
         requireArtist: Boolean = false,
         trim: Boolean = false,
         maxIdLength: Int = Int.MAX_VALUE,
+        useGain: Boolean = true,
     ): BridgeTrack? {
         item ?: return null
         val trackId = item.optionalText("trackId", trim)?.takeIf { it.length <= maxIdLength } ?: return null
@@ -45,7 +72,13 @@ object TrackJson {
         } else {
             item.optString("artist").let { if (trim) it.trim() else it }
         }
-        val level = item.optDouble("level", 1.0).takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 1.0
+        val level = if (item.has("level") && !item.isNull("level")) {
+            item.optDouble("level", 1.0).takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 1.0
+        } else if (useGain) {
+            gainLevel(item.optJSONObject("gain"))
+        } else {
+            1.0
+        }
         return BridgeTrack(
             trackId = trackId,
             songId = item.optionalText("songId", trim),

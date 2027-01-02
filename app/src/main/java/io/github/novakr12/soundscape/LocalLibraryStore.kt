@@ -42,12 +42,15 @@ object LocalLibraryStore {
         }
         val updated = LocalLibrary.removeFolder(folders(app), folderUri)
         Settings(app).localFolders = LocalLibrary.encodeFolders(updated)
-        val filtered = loadCached(app).filterNot { it.folderUri == folderUri }
+        val filtered = readCache(app).filterNot { it.folderUri == folderUri }
         writeCache(app, filtered)
         return updated
     }
 
-    fun loadCached(context: Context): List<LocalEntry> = synchronized(lock) {
+    fun loadCached(context: Context): List<LocalEntry> = LocalLibrary.distinctFiles(readCache(context))
+
+    // Keeps a file once per folder, so removing one folder leaves it listed under the other.
+    private fun readCache(context: Context): List<LocalEntry> = synchronized(lock) {
         val target = cacheFile(context)
         if (!target.exists()) return emptyList()
         return runCatching { LocalLibrary.decodeEntries(target.readText()) }.getOrDefault(emptyList())
@@ -89,7 +92,7 @@ object LocalLibraryStore {
             ),
         )
         writeCache(app, sorted)
-        return sorted
+        return LocalLibrary.distinctFiles(sorted)
     }
 
     private fun scanFolder(

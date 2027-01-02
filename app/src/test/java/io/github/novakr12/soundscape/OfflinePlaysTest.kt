@@ -3,6 +3,7 @@ package io.github.novakr12.soundscape
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OfflinePlaysTest {
@@ -48,5 +49,16 @@ class OfflinePlaysTest {
         assertEquals(emptyList<OfflinePlay>(), OfflinePlays.withoutSent(plays, plays))
         assertEquals(listOf(added), OfflinePlays.withoutSent(listOf(plays[1], added), plays))
         assertEquals(listOf(added), OfflinePlays.withoutSent(listOf(added), plays))
+    }
+
+    @Test
+    fun acceptsOnlySoundscapeOkAnswers() {
+        assertTrue(OfflinePlays.isAccepted(HttpAnswer(200, """{"status":"ok"}""")))
+        assertFalse(OfflinePlays.isAccepted(HttpAnswer(200, "<html>Captive portal login</html>")))
+        assertFalse(OfflinePlays.isAccepted(HttpAnswer(200, "")))
+        assertFalse(OfflinePlays.isAccepted(HttpAnswer(200, null)))
+        assertFalse(OfflinePlays.isAccepted(HttpAnswer(200, """{"status":"error"}""")))
+        assertFalse(OfflinePlays.isAccepted(HttpAnswer(302, """{"status":"ok"}""")))
+        assertFalse(OfflinePlays.isAccepted(HttpAnswer(404, """{"status":"ok"}""")))
     }
 }

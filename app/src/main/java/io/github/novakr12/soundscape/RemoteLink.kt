@@ -8,7 +8,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
-abstract class DeviceLink(private val server: String, private val token: String) {
+abstract class DeviceLink(protected val server: String, protected val token: String) {
     protected val main = Handler(Looper.getMainLooper())
     private val posts = Pools.serial("soundscape-remote-posts")
 
@@ -184,6 +184,25 @@ class RemoteLink(
         main.postDelayed(soon, REPORT_AFTER_MS)
     }
 
+    fun leave() {
+        if (!running) return
+        reportSeq.incrementAndGet()
+        val payload = JSONObject().put("id", id).toString()
+        later {
+            runCatching {
+                Net.postJson(
+                    address = "$server/api/devices/leave",
+                    body = payload,
+                    token = token,
+                    connectTimeoutMs = LEAVE_TIMEOUT_MS,
+                    readTimeoutMs = LEAVE_TIMEOUT_MS,
+                    readResponse = false,
+                )
+            }
+        }
+        stop()
+    }
+
     private fun reportNow() {
         if (!running) return
         main.removeCallbacks(heartbeat)
@@ -212,6 +231,7 @@ class RemoteLink(
 
     private companion object {
         const val REPORT_AFTER_MS = 150L
+        const val LEAVE_TIMEOUT_MS = 2_000
     }
 }
 

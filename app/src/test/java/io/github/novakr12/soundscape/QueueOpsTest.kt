@@ -187,10 +187,18 @@ class QueueOpsTest {
                 assertNull(QueueOps.consumeStagedTracks(dir, "../${outside.name}"))
                 assertNull(QueueOps.consumeStagedTracks(dir, "foo/bar.json"))
                 assertNull(QueueOps.consumeStagedTracks(dir, "player-queue.json"))
+                assertNull(QueueOps.consumeStagedCommand(dir, "../${outside.name}"))
+                assertNull(QueueOps.consumeStagedCommand(dir, stagedName))
                 assertTrue(outside.exists())
             } finally {
                 outside.delete()
             }
+
+            val cmdPayload = """{"do":"take","tracks":[]}"""
+            val stagedCmd = QueueOps.stageCommand(dir, cmdPayload)!!
+            assertTrue(stagedCmd.startsWith(QueueOps.COMMAND_HANDOFF_PREFIX))
+            assertEquals(cmdPayload, QueueOps.consumeStagedCommand(dir, stagedCmd))
+            assertFalse(java.io.File(dir, stagedCmd).exists())
         } finally {
             dir.deleteRecursively()
         }

@@ -100,6 +100,7 @@ object PlaybackBridge {
     const val KEY_SERVER = "server"
     const val KEY_DEVICE_ID = "device_id"
     const val KEY_COMMAND_JSON = "command_json"
+    const val KEY_COMMAND_FILE = "command_file"
     const val KEY_REPORT_JSON = "report_json"
     const val KEY_TRACKS_JSON = "tracks_json"
     const val KEY_TRACKS_FILE = "tracks_file"
@@ -119,6 +120,19 @@ object PlaybackBridge {
     val CMD_PLAY_DOWNLOADS = SessionCommand(ACTION_PLAY_DOWNLOADS, Bundle.EMPTY)
     val CMD_WATCH_SPECTRUM = SessionCommand(ACTION_WATCH_SPECTRUM, Bundle.EMPTY)
     val CMD_SAVE_QUEUE = SessionCommand(ACTION_SAVE_QUEUE, Bundle.EMPTY)
+
+    fun buildObeyPageBundle(cacheDir: File, commandJson: String): Bundle {
+        val oversized = commandJson.length > QueueOps.INLINE_TRACKS_LIMIT_BYTES / 4 &&
+            commandJson.toByteArray(Charsets.UTF_8).size > QueueOps.INLINE_TRACKS_LIMIT_BYTES
+        val fileName = if (oversized) QueueOps.stageCommand(cacheDir, commandJson) else null
+        return Bundle().apply {
+            if (fileName != null) {
+                putString(KEY_COMMAND_FILE, fileName)
+            } else {
+                putString(KEY_COMMAND_JSON, commandJson)
+            }
+        }
+    }
 
     fun buildPlayDownloadsBundle(filesDir: File, tracks: List<BridgeTrack>, index: Int): Bundle {
         val encoded = PlaybackCodecs.encodeTracks(tracks)

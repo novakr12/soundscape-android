@@ -10,6 +10,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceBitmapLoader
@@ -140,8 +141,10 @@ class PlaybackService : MediaLibraryService() {
                 SessionResult(SessionResult.RESULT_SUCCESS)
             }
             PlaybackBridge.ACTION_OBEY_PAGE -> {
-                val item = args.getString(PlaybackBridge.KEY_COMMAND_JSON)
-                    ?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+                val raw = args.getString(PlaybackBridge.KEY_COMMAND_FILE)
+                    ?.let { QueueOps.consumeStagedCommand(cacheDir, it) }
+                    ?: args.getString(PlaybackBridge.KEY_COMMAND_JSON)
+                val item = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
                 val parsed = Remote.command(item)
                 if (parsed == null) {
                     SessionResult(SessionError.ERROR_BAD_VALUE)
@@ -152,6 +155,14 @@ class PlaybackService : MediaLibraryService() {
             }
             PlaybackBridge.ACTION_TELL_PAGE -> {
                 maybeRestoreQueue()
+                // A reloaded page has forgotten that the native player speaks for this device.
+                native?.takeIf { it.live }?.holdPage()
+                val settings = Settings(this)
+                if (settings.hasEqualizer) {
+                    sendRunInPage(Remote.equalizerScript(settings.equalizer))
+                } else {
+                    sendRunInPage(Remote.ASK_EQUALIZER)
+                }
                 val report = currentReportJson()
                 tellPage()
                 SessionResult(
@@ -245,18 +256,19 @@ class PlaybackService : MediaLibraryService() {
         updateDiscord(force = true)
     }
 
-    fun stopNative(saveQueue: Boolean = true) {
+    fun stopNative(saveQueue: Boolean = true, leave: Boolean = true) {
         val running = native ?: return
         native = null
         choosePlayer()
-        running.release(saveQueue = saveQueue)
+        running.release(saveQueue = saveQueue, leave = leave)
         sendNativeState()
     }
 
     internal fun choosePlayer() {
         if (destroyed || !::session.isInitialized) return
         val phone = native?.player
-        val elsewhere = followed != null && pagePlayer.shown != null && phone?.playWhenReady != true
+        val phoneActive = phone != null && phone.playWhenReady && phone.playbackState != Player.STATE_ENDED
+        val elsewhere = followed != null && pagePlayer.shown != null && !phoneActive
         val wanted = if (phone == null || elsewhere) pagePlayer else phone
         if (session.player !== wanted) session.player = wanted
     }
@@ -294,6 +306,10 @@ class PlaybackService : MediaLibraryService() {
         choosePlayer()
     }
 
+    fun trimLibrary() {
+        if (::library.isInitialized) library.trim()
+    }
+
     fun clearLibrary() {
         if (::library.isInitialized) library.clear()
     }
@@ -312,6 +328,7 @@ class PlaybackService : MediaLibraryService() {
         val saved = settings.equalizerForOutput(device.key) ?: return
         equalizer.update(saved)
         settings.equalizer = saved
+        sendRunInPage(Remote.equalizerScript(saved))
     }
 
     private fun rememberEqualizerForOutput(settings: Settings, state: EqualizerState) {
@@ -437,18 +454,30 @@ class PlaybackService : MediaLibraryService() {
         return null
     }
 
+    internal fun credentialsChanged(running: NativePlayback, settings: Settings = Settings(this)): Boolean {
+        val wantedServer = settings.server ?: OFFLINE
+        val wantedToken = settings.token.orEmpty()
+        return running.server != wantedServer || running.token != wantedToken
+    }
+
     fun obeyPage(command: RemoteCommand) {
         if (destroyed) return
-        native?.let {
-            it.obeyHere(command)
-            return
+        val settings = Settings(this)
+        native?.let { running ->
+            if (command is RemoteCommand.Take && credentialsChanged(running, settings)) {
+                stopNative(saveQueue = false, leave = false)
+            } else {
+                renewNative()?.let {
+                    it.obeyHere(command)
+                    return
+                }
+            }
         }
         val take = when (command) {
             is RemoteCommand.Take -> command
             is RemoteCommand.Enqueue -> RemoteCommand.Take(listOf(command.track), 0, 0.0, true)
             else -> return
         }
-        val settings = Settings(this)
         val server = settings.server ?: return
         val volume = settings.volume ?: pagePlayer.shown?.volume ?: DEFAULT_VOLUME
         val state = PageState(take.tracks, take.position, take.time, null, take.playing, volume, "off")
@@ -478,12 +507,45 @@ class PlaybackService : MediaLibraryService() {
 
     fun playDownloads(tracks: List<BridgeTrack>, at: Int) {
         if (destroyed || tracks.isEmpty()) return
-        stopNative()
+        stopNative(leave = false)
         sendRunInPage(Bridge.command("pause"))
         val settings = Settings(this)
         val volume = settings.volume ?: pagePlayer.shown?.volume ?: DEFAULT_VOLUME
         val state = PageState(tracks, at.coerceIn(tracks.indices), 0.0, null, true, volume, "off")
         start(state, settings.server ?: OFFLINE, settings.token.orEmpty())
+    }
+
+    /** Goes on with the same music on a player that uses the current server and login. */
+    internal fun restartNative(running: NativePlayback): NativePlayback? {
+        if (destroyed) return null
+        val state = running.pageState()
+        val loaded = running.player.playbackState != Player.STATE_IDLE
+        stopNative(saveQueue = false, leave = false)
+        val settings = Settings(this)
+        start(
+            state,
+            settings.server ?: OFFLINE,
+            settings.token.orEmpty(),
+            playWhenReady = state.playing,
+            restored = true,
+            savedUnshuffled = running.unshuffled,
+        )
+        return native?.also {
+            it.continueFrom(running)
+            if (loaded) it.player.prepare()
+        }
+    }
+
+    /** The native player, restarted when it still has an older login, or null when its music is from another server. */
+    internal fun renewNative(): NativePlayback? {
+        val running = native ?: return null
+        val settings = Settings(this)
+        if (!credentialsChanged(running, settings)) return running
+        if ((running.server != OFFLINE && running.server != settings.server) || running.player.mediaItemCount == 0) {
+            stopNative(saveQueue = false)
+            return null
+        }
+        return restartNative(running)
     }
 
     private fun playFromCar(items: List<MediaItem>, index: Int, positionMs: Long) {
@@ -492,11 +554,15 @@ class PlaybackService : MediaLibraryService() {
         val at = index.coerceAtLeast(0)
         if (tracks.isEmpty() || tracks.size != items.size || at !in tracks.indices) return
         val time = positionMs.coerceAtLeast(0) / 1000.0
-        native?.let {
-            it.replace(tracks, at, time, true)
-            return
-        }
         val settings = Settings(this)
+        native?.let { running ->
+            if (credentialsChanged(running, settings)) {
+                stopNative(saveQueue = false, leave = false)
+            } else {
+                running.replace(tracks, at, time, true)
+                return
+            }
+        }
         val server = settings.server ?: OFFLINE
         val token = settings.token.orEmpty()
         val volume = settings.volume ?: pagePlayer.shown?.volume ?: DEFAULT_VOLUME
@@ -549,8 +615,14 @@ class PlaybackService : MediaLibraryService() {
             .setLoadControl(loadControl)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(this)
-                    .setDataSourceFactory(Downloads.playing(this) { trackId, transcoding ->
-                        native?.transcoding?.run { if (transcoding == null) remove(trackId) else put(trackId, transcoding) }
+                    .setDataSourceFactory(Downloads.playing(this) { trackId, transcoding, isPreview ->
+                        native?.let { running ->
+                            running.transcoding.run {
+                                if (transcoding == null) remove(trackId) else put(trackId, transcoding)
+                            }
+                            running.previews[trackId] = isPreview
+                            main.post { running.onStreamOpened(trackId) }
+                        }
                     })
                     .setLoadErrorHandlingPolicy(
                         PatientRetries({ native?.waitingUntil ?: 0L }) { error ->
@@ -601,7 +673,7 @@ class PlaybackService : MediaLibraryService() {
         followed = null
         val running = native
         native = null
-        running?.release(notify = false)
+        running?.release(notify = false, leave = true)
         discord?.stop()
         discord = null
         if (::session.isInitialized) session.release()
@@ -642,31 +714,25 @@ class PlaybackService : MediaLibraryService() {
         val app = applicationContext
         val playedAt = System.currentTimeMillis() / 1000
         onReporter {
-            if (LocalLibrary.isLocalTrackId(track.trackId)) {
-                if (kind == "play" && token.isNotEmpty() && server != OFFLINE) {
-                    OfflinePlays.add(app, track, playedAt)
-                    OfflinePlays.send(app)
-                }
+            if (kind == "play") {
+                val canSend = token.isNotEmpty() && server != OFFLINE
+                if (LocalLibrary.isLocalTrackId(track.trackId) && !canSend) return@onReporter
+                OfflinePlays.add(app, track, playedAt)
+                if (canSend) OfflinePlays.send(app)
                 return@onReporter
             }
-            val sent = token.isNotEmpty() && server != OFFLINE && runCatching {
+            if (LocalLibrary.isLocalTrackId(track.trackId) || token.isEmpty() || server == OFFLINE) return@onReporter
+            runCatching {
                 val body = JSONObject().put("trackId", track.trackId)
                 track.songId?.let { body.put("songId", it) }
-                val status = Net.postJson(
+                Net.postJson(
                     address = "$server/api/$kind",
                     body = body.toString(),
                     token = token,
                     connectTimeoutMs = 10_000,
                     readTimeoutMs = 10_000,
                     readResponse = false,
-                ).status
-                status in 200..299 || status == 404
-            }.getOrDefault(false)
-            if (kind != "play") return@onReporter
-            if (sent) {
-                OfflinePlays.send(app)
-            } else {
-                OfflinePlays.add(app, track, playedAt)
+                )
             }
         }
     }

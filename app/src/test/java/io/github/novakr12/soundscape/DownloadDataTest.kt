@@ -33,6 +33,17 @@ class DownloadDataTest {
     }
 
     @Test
+    fun takesEverySongOfALongPlaylist() {
+        val tracks = (1..3000).joinToString(",") { """{"trackId":"t$it","title":"Song $it"}""" }
+        val ids = (1..3000).joinToString(",") { "\"t$it\"" }
+        val ask = DownloadData.parse(
+            """{"page":"p1","asked":[{"do":"download","tracks":[$tracks]},{"do":"remove","trackIds":[$ids]}]}""",
+        )!!
+        assertEquals(3000, ask.requests[0].tracks.size)
+        assertEquals(3000, ask.requests[1].trackIds.size)
+    }
+
+    @Test
     fun keepsWhatItNeedsToPlayOffline() {
         val track = BridgeTrack("band-one", "nd-1", "One", "Band", "Album", "/api/cover/x", 200.0, 0.5)
         assertEquals(track, DownloadData.decode(DownloadData.encode(track)))

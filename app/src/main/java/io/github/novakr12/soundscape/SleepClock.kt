@@ -65,6 +65,16 @@ class SleepClock {
 
     fun remainingMs(nowMs: Long): Long? = deadlineMs?.let { (it - nowMs).coerceAtLeast(0L) }
 
+    fun onResume(nowMs: Long): Long? {
+        val deadline = deadlineMs ?: return null
+        val left = deadline - nowMs
+        if (left <= 0L) {
+            deadlineMs = null
+            return null
+        }
+        return left
+    }
+
     fun step(nowMs: Long, playing: Boolean): SleepStep {
         val deadline = deadlineMs
         if (deadline != null && nowMs >= deadline) {

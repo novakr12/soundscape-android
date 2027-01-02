@@ -9,7 +9,7 @@ data class DownloadAsk(val page: String, val requests: List<DownloadRequestItem>
 
 object DownloadData {
     private const val MOST_AT_ONCE = 20
-    private const val MOST_TRACKS = 2000
+    private const val MOST_TRACKS = DownloadSyncWorker.MOST_SONGS
 
     fun read(): String = """(() => {
   window.soundscapeAndroidPage ??= String(Math.random()).slice(2);

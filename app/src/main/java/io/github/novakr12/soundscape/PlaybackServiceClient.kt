@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
@@ -32,6 +33,7 @@ internal class PlaybackServiceClient(
         fun onNativePlaying()
         fun onPauseWebIfIdle()
         fun onWaiveRendererIfIdle()
+        fun onCommandFailed(action: String, code: Int) = Unit
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -167,11 +169,7 @@ internal class PlaybackServiceClient(
     fun queueObeyPageOrSend(text: String) {
         val active = connectedController?.takeIf { it.isConnected }
         if (active != null) {
-            sendCommand(
-                active,
-                PlaybackBridge.CMD_OBEY_PAGE,
-                Bundle().apply { putString(PlaybackBridge.KEY_COMMAND_JSON, text) },
-            )
+            sendObeyPage(active, text)
             return
         }
         waitingForService.add(text)
@@ -201,18 +199,20 @@ internal class PlaybackServiceClient(
         if (waitingForService.isNotEmpty()) {
             val waiting = waitingForService.toList()
             waitingForService.clear()
-            waiting.forEach { json ->
-                sendCommand(
-                    target,
-                    PlaybackBridge.CMD_OBEY_PAGE,
-                    Bundle().apply { putString(PlaybackBridge.KEY_COMMAND_JSON, json) },
-                )
-            }
+            waiting.forEach { json -> sendObeyPage(target, json) }
         }
         if (waitingSaveQueue.isNotEmpty()) {
             val saves = waitingSaveQueue.toList()
             waitingSaveQueue.clear()
             saves.forEach { (requestId, name) -> sendSaveQueue(target, requestId, name) }
+        }
+    }
+
+    private fun sendObeyPage(target: MediaController, text: String) {
+        val args = PlaybackBridge.buildObeyPageBundle(context.cacheDir, text)
+        val staged = args.getString(PlaybackBridge.KEY_COMMAND_FILE)
+        sendCommand(target, PlaybackBridge.CMD_OBEY_PAGE, args) {
+            if (staged != null) QueueOps.consumeStagedCommand(context.cacheDir, staged)
         }
     }
 
@@ -227,9 +227,32 @@ internal class PlaybackServiceClient(
         )
     }
 
-    private fun sendCommand(target: MediaController, command: SessionCommand, args: Bundle = Bundle.EMPTY) {
+    private fun sendCommand(
+        target: MediaController,
+        command: SessionCommand,
+        args: Bundle = Bundle.EMPTY,
+        onFailure: ((Int) -> Unit)? = null,
+    ) {
         val answer = target.sendCustomCommand(command, args)
-        main.postDelayed({ if (!answer.isDone && connectedController === target) reconnect() }, ANSWER_WITHIN_MS)
+        val timeout = Runnable { if (!answer.isDone && connectedController === target) reconnect() }
+        main.postDelayed(timeout, ANSWER_WITHIN_MS)
+        answer.addListener({
+            main.removeCallbacks(timeout)
+            val result = runCatching { answer.get() }.getOrElse { error ->
+                Log.w(TAG, "Playback command ${command.customAction} failed", error)
+                onFailure?.invoke(SessionError.ERROR_UNKNOWN)
+                host.onCommandFailed(command.customAction, SessionError.ERROR_UNKNOWN)
+                return@addListener
+            }
+            if (result.resultCode != SessionResult.RESULT_SUCCESS) {
+                Log.w(TAG, "Playback command ${command.customAction} failed (${result.resultCode})")
+                onFailure?.invoke(result.resultCode)
+                host.onCommandFailed(command.customAction, result.resultCode)
+                if (result.resultCode == SessionError.ERROR_SESSION_DISCONNECTED && connectedController === target) {
+                    reconnect()
+                }
+            }
+        }, ContextCompat.getMainExecutor(context))
     }
 
     private fun reconnect() {
@@ -285,6 +308,7 @@ internal class PlaybackServiceClient(
     }
 
     private companion object {
+        const val TAG = "PlaybackServiceClient"
         const val ANSWER_WITHIN_MS = 2_000L
     }
 }

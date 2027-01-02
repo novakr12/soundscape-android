@@ -16,6 +16,13 @@ object OfflinePlays {
     private const val CLIENT = "Soundscape Android"
     private val lock = Any()
     private val sending = AtomicBoolean(false)
+    private val sendAgain = AtomicBoolean(false)
+
+    internal fun isAccepted(answer: HttpAnswer): Boolean {
+        if (answer.status !in 200..299) return false
+        val body = answer.body ?: return false
+        return runCatching { JSONObject(body).optString("status") == "ok" }.getOrDefault(false)
+    }
 
     fun body(plays: List<OfflinePlay>): String {
         val payload = JSONArray()
@@ -113,26 +120,33 @@ object OfflinePlays {
         val settings = Settings(app)
         val server = settings.server ?: return
         val token = settings.token ?: return
-        if (!sending.compareAndSet(false, true)) return
+        if (!sending.compareAndSet(false, true)) {
+            sendAgain.set(true)
+            return
+        }
         try {
-            repeat(MAX_BATCHES) {
-                val batch = waiting(app).take(BATCH_SIZE)
-                if (batch.isEmpty()) return
-                val sent = runCatching {
-                    Net.postJson(
-                        address = "$server/1/submit-listens",
-                        body = body(batch),
-                        token = token,
-                        connectTimeoutMs = 15_000,
-                        readTimeoutMs = 30_000,
-                        readResponse = false,
-                    ).status in 200..299
-                }.getOrDefault(false)
-                if (!sent) return
-                synchronized(lock) {
-                    writeLocked(app, withoutSent(waiting(app), batch))
+            do {
+                sendAgain.set(false)
+                for (round in 1..MAX_BATCHES) {
+                    val batch = waiting(app).take(BATCH_SIZE)
+                    if (batch.isEmpty()) break
+                    val sent = runCatching {
+                        val answer = Net.postJson(
+                            address = "$server/1/submit-listens",
+                            body = body(batch),
+                            token = token,
+                            connectTimeoutMs = 15_000,
+                            readTimeoutMs = 30_000,
+                            readResponse = true,
+                        )
+                        isAccepted(answer)
+                    }.getOrDefault(false)
+                    if (!sent) return
+                    synchronized(lock) {
+                        writeLocked(app, withoutSent(waiting(app), batch))
+                    }
                 }
-            }
+            } while (sendAgain.getAndSet(false))
         } finally {
             sending.set(false)
         }

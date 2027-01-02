@@ -42,4 +42,25 @@ class RadioTest {
         assertEquals("Album", songs[0].album)
         assertEquals(emptyList<BridgeTrack>(), Radio.songs("not json"))
     }
+
+    @Test
+    fun levelsRadioSongsFromReplayGain() {
+        val json = """{"songs":[
+          {"trackId":"t1","songId":"s1","title":"Loud","artist":"Band","gain":{"track":-6.0,"trackPeak":0.95}},
+          {"trackId":"t2","songId":"s2","title":"AlbumOnly","artist":"Band","gain":{"album":-4.0}},
+          {"trackId":"t3","songId":"s3","title":"HotPeak","artist":"Band","gain":{"track":2.0,"trackPeak":1.25}},
+          {"trackId":"t4","songId":"s4","title":"Explicit","artist":"Band","level":0.42,"gain":{"track":-10.0}}
+        ]}"""
+        val levelled = Radio.songs(json, levelling = true)
+        assertEquals(0.501, levelled[0].level, 0.001)
+        assertEquals(0.631, levelled[1].level, 0.001)
+        assertEquals(0.8, levelled[2].level, 0.001)
+        assertEquals(0.42, levelled[3].level, 0.001)
+
+        val unlevelled = Radio.songs(json, levelling = false)
+        assertEquals(1.0, unlevelled[0].level, 0.0)
+        assertEquals(1.0, unlevelled[1].level, 0.0)
+        assertEquals(1.0, unlevelled[2].level, 0.0)
+        assertEquals(0.42, unlevelled[3].level, 0.0)
+    }
 }
